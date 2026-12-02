@@ -9,6 +9,9 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import com.google.android.gms.ads.MobileAds
+import com.newflex.app.data.ReleaseItem
+import com.newflex.app.data.TrailerItem
+import com.newflex.app.ui.AdsManager
 import com.newflex.app.ui.BannerAd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -67,6 +70,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MobileAds.initialize(this)
+        AdsManager.loadInterstitial(this)
+        AdsManager.loadRewarded(this)
         setContent {
             NewFlexTheme {
                 val navController = rememberNavController()
@@ -74,6 +79,18 @@ class MainActivity : ComponentActivity() {
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: "home"
                 val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
+                // Interstitial before opening a detail; rewarded before a trailer.
+                // If no ad is ready yet, navigation happens immediately.
+                val openDetail: (ReleaseItem) -> Unit = { item ->
+                    AdsManager.showInterstitial(this@MainActivity) {
+                        navController.navigate("detail/${item.kind.name}/${item.id}")
+                    }
+                }
+                val openTrailer: (TrailerItem) -> Unit = { trailer ->
+                    AdsManager.showRewarded(this@MainActivity) {
+                        openUrl(context, trailer.youtubeUrl)
+                    }
+                }
 
                 Scaffold(
                     containerColor = NewFlexNavy,
@@ -121,12 +138,8 @@ class MainActivity : ComponentActivity() {
                         composable("home") {
                             HomeScreen(
                                 viewModel = viewModel,
-                                onItemClick = { item ->
-                                    navController.navigate("detail/${item.kind.name}/${item.id}")
-                                },
-                                onTrailerClick = { trailer ->
-                                    openUrl(context, trailer.youtubeUrl)
-                                },
+                                onItemClick = openDetail,
+                                onTrailerClick = openTrailer,
                                 onSeeAllTrailers = { navController.navigate("trailers") },
                                 onMoviesTab = { navController.navigate("movies") },
                                 onTvTab = { navController.navigate("tv") },
@@ -137,43 +150,33 @@ class MainActivity : ComponentActivity() {
                             BrowseScreen(
                                 tab = BrowseTab.MOVIES,
                                 viewModel = viewModel,
-                                onItemClick = { item ->
-                                    navController.navigate("detail/${item.kind.name}/${item.id}")
-                                }
+                                onItemClick = openDetail
                             )
                         }
                         composable("tv") {
                             BrowseScreen(
                                 tab = BrowseTab.TV,
                                 viewModel = viewModel,
-                                onItemClick = { item ->
-                                    navController.navigate("detail/${item.kind.name}/${item.id}")
-                                }
+                                onItemClick = openDetail
                             )
                         }
                         composable("music") {
                             BrowseScreen(
                                 tab = BrowseTab.MUSIC,
                                 viewModel = viewModel,
-                                onItemClick = { item ->
-                                    navController.navigate("detail/${item.kind.name}/${item.id}")
-                                }
+                                onItemClick = openDetail
                             )
                         }
                         composable("search") {
                             SearchScreen(
                                 viewModel = viewModel,
-                                onItemClick = { item ->
-                                    navController.navigate("detail/${item.kind.name}/${item.id}")
-                                }
+                                onItemClick = openDetail
                             )
                         }
                         composable("trailers") {
                             TrailersScreen(
                                 viewModel = viewModel,
-                                onTrailerClick = { trailer ->
-                                    openUrl(context, trailer.youtubeUrl)
-                                }
+                                onTrailerClick = openTrailer
                             )
                         }
                         composable(
