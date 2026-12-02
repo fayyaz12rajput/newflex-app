@@ -1,7 +1,5 @@
 package com.newflex.app.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +42,7 @@ import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.ProviderInfo
 import com.newflex.app.data.ReleaseKind
+import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -57,20 +55,14 @@ fun DetailScreen(
     kind: ReleaseKind,
     id: String,
     viewModel: NewFlexViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onTrailerClick: (TrailerItem) -> Unit,
+    onOpenLink: (String) -> Unit
 ) {
     val detail by viewModel.detail.collectAsState()
-    val context = LocalContext.current
 
     LaunchedEffect(kind, id) {
         viewModel.loadDetail(kind, id)
-    }
-
-    fun openUrl(url: String) {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
-        }
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -205,7 +197,7 @@ fun DetailScreen(
                 if (detail.trailer != null) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Button(
-                        onClick = { openUrl(detail.trailer!!.youtubeUrl) },
+                        onClick = { detail.trailer?.let { onTrailerClick(it) } },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
                     ) {
@@ -215,7 +207,7 @@ fun DetailScreen(
                             tint = NewFlexWhite
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "Watch Trailer on YouTube", color = NewFlexWhite)
+                        Text(text = "Watch Trailer", color = NewFlexWhite)
                     }
                 }
                 if (item.externalUrl != null &&
@@ -223,7 +215,7 @@ fun DetailScreen(
                 ) {
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedButton(
-                        onClick = { openUrl(item.externalUrl!!) },
+                        onClick = { item.externalUrl?.let { onOpenLink(it) } },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Icon(

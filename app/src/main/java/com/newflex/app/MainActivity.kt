@@ -1,6 +1,5 @@
 package com.newflex.app
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -41,6 +39,7 @@ import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
 import com.newflex.app.ui.DetailScreen
 import com.newflex.app.ui.HomeScreen
+import com.newflex.app.ui.InAppBrowserScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
 import com.newflex.app.ui.theme.NewFlexCyan
@@ -75,7 +74,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             NewFlexTheme {
                 val navController = rememberNavController()
-                val context = LocalContext.current
                 val backStackEntry by navController.currentBackStackEntryAsState()
                 val currentRoute = backStackEntry?.destination?.route ?: "home"
                 val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
@@ -88,7 +86,9 @@ class MainActivity : ComponentActivity() {
                 }
                 val openTrailer: (TrailerItem) -> Unit = { trailer ->
                     AdsManager.showRewarded(this@MainActivity) {
-                        openUrl(context, trailer.youtubeUrl)
+                        // Trailer plays inside the app (YouTube embed),
+                        // never opens the YouTube app or browser.
+                        navController.navigate("player/${trailer.youtubeKey}")
                     }
                 }
 
@@ -197,19 +197,44 @@ class MainActivity : ComponentActivity() {
                                 kind = kind,
                                 id = id,
                                 viewModel = viewModel,
+                                onBack = { navController.popBackStack() },
+                                onTrailerClick = openTrailer,
+                                onOpenLink = { link ->
+                                    navController.navigate("web/${Uri.encode(link)}")
+                                }
+                            )
+                        }
+                        composable(
+                            "player/{key}",
+                            arguments = listOf(
+                                navArgument("key") { type = NavType.StringType }
+                            )
+                        ) { entry ->
+                            val key = entry.arguments?.getString("key") ?: ""
+                            InAppBrowserScreen(
+                                url = "https://www.youtube.com/embed/$key?autoplay=1&rel=0",
+                                title = "Trailer",
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                        composable(
+                            "web/{url}",
+                            arguments = listOf(
+                                navArgument("url") { type = NavType.StringType }
+                            )
+                        ) { entry ->
+                            val link = entry.arguments?.getString("url")?.let {
+                                Uri.decode(it)
+                            } ?: ""
+                            InAppBrowserScreen(
+                                url = link,
+                                title = "New Flex",
                                 onBack = { navController.popBackStack() }
                             )
                         }
                     }
                 }
             }
-        }
-    }
-
-    private fun openUrl(context: android.content.Context, url: String) {
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        } catch (_: Exception) {
         }
     }
 }
