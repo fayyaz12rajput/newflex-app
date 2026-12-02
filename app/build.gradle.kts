@@ -16,9 +16,10 @@ android {
         versionName = "1.0"
 
         // Free TMDB API key (v3). Get one at themoviedb.org > Settings > API.
-        // Replace the placeholder with your key and rebuild — nothing else changes.
+        // The key is passed at build time as a Gradle property (-PTMDB_API_KEY=...)
+        // from the TMDB_API_KEY GitHub secret, so it never sits in the public repo.
         // Until then, Movies/TV show a friendly notice and Music still works.
-        buildConfigField("String", "TMDB_API_KEY", "\"YOUR_TMDB_API_KEY\"")
+        buildConfigField("String", "TMDB_API_KEY", "\"${project.findProperty("TMDB_API_KEY") ?: "YOUR_TMDB_API_KEY"}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
