@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="newflex_navy">#0B1026</color>
+    <color name="newflex_red">#C8102E</color>
+    <color name="newflex_navy_light">#171E3D</color>
+    <color name="newflex_cyan">#22D3EE</color>
+    <color name="newflex_violet">#7C3AED</color>
+    <color name="newflex_accent">#22D3EE</color>
+    <color name="newflex_white">#FFFFFF</color>
+    <color name="newflex_text">#E5E7EB</color>
+    <color name="newflex_muted">#9CA3AF</color>
+    <color name="newflex_card">#171E3D</color>
+    <color name="newflex_gold">#F5C518</color>
+</resources>

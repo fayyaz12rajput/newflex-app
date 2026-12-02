@@ -1,0 +1,283 @@
+package com.newflex.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.newflex.app.data.ReleaseItem
+import com.newflex.app.data.TrailerItem
+import com.newflex.app.ui.theme.NewFlexCyan
+import com.newflex.app.ui.theme.NewFlexGold
+import com.newflex.app.ui.theme.NewFlexMuted
+import com.newflex.app.ui.theme.NewFlexNavyLight
+import com.newflex.app.ui.theme.NewFlexViolet
+import com.newflex.app.ui.theme.NewFlexWhite
+
+@Composable
+fun SectionHeader(title: String, subtitle: String? = null, onSeeAll: (() -> Unit)? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleLarge,
+                color = NewFlexWhite
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = NewFlexMuted
+                )
+            }
+        }
+        if (onSeeAll != null) {
+            Text(
+                text = "See all",
+                color = NewFlexCyan,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .clickable { onSeeAll() }
+                    .padding(4.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(128.dp)
+            .clickable { onClick() }
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(192.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = item.title,
+                    modifier = Modifier.fillMaxWidth().height(192.dp),
+                    contentScale = ContentScale.Crop
+                )
+                if (item.rating != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = NewFlexGold,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = String.format("%.1f", item.rating),
+                            color = NewFlexWhite,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = item.title,
+            color = NewFlexWhite,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (item.releaseDate.isNotBlank()) {
+            Text(
+                text = item.releaseDate,
+                color = NewFlexMuted,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+        if (item.subtitle.isNotBlank()) {
+            Text(
+                text = item.subtitle,
+                color = NewFlexMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+fun ReleaseRowSection(
+    title: String,
+    subtitle: String? = null,
+    items: List<ReleaseItem>,
+    onItemClick: (ReleaseItem) -> Unit,
+    onSeeAll: (() -> Unit)? = null
+) {
+    if (items.isEmpty()) return
+    Column {
+        SectionHeader(title = title, subtitle = subtitle, onSeeAll = onSeeAll)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)
+        ) {
+            items(items) { item ->
+                ReleasePosterCard(item = item, onClick = { onItemClick(item) })
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+@Composable
+fun TrailerCard(item: TrailerItem, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().height(190.dp)) {
+            AsyncImage(
+                model = item.posterUrl,
+                contentDescription = item.title,
+                modifier = Modifier.fillMaxWidth().height(190.dp),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(56.dp)
+                    .background(NewFlexViolet.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Play trailer",
+                    tint = NewFlexWhite,
+                    modifier = Modifier.size(32.dp)
+                )
+            }
+        }
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = item.title,
+                color = NewFlexWhite,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (item.releaseDate.isNotBlank()) {
+                Text(
+                    text = item.releaseDate,
+                    color = NewFlexMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ApiKeyNoticeCard() {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A2118))
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Info,
+                contentDescription = null,
+                tint = NewFlexGold,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = "Movies & TV need a free TMDB key",
+                    color = NewFlexWhite,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Create a free account at themoviedb.org, go to Settings > API, copy your API key, and add it in app/build.gradle.kts (TMDB_API_KEY). Music works without any key, and new releases will then appear automatically.",
+                    color = NewFlexMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyState(text: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text = text, color = NewFlexMuted, fontSize = 14.sp)
+    }
+}
