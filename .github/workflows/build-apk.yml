@@ -31,7 +31,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+        run: gradle assembleDebug -PTMDB_API_KEY="${{ secrets.TMDB_API_KEY }}" --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
