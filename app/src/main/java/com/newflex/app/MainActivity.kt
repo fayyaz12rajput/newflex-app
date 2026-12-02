@@ -6,7 +6,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import com.google.android.gms.ads.MobileAds
+import com.newflex.app.ui.BannerAd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
@@ -63,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        MobileAds.initialize(this)
         setContent {
             NewFlexTheme {
                 val navController = rememberNavController()
@@ -75,7 +79,9 @@ class MainActivity : ComponentActivity() {
                     containerColor = NewFlexNavy,
                     bottomBar = {
                         if (showBottomBar) {
-                            NavigationBar(containerColor = NewFlexNavyLight) {
+                            Column {
+                                BannerAd()
+                                NavigationBar(containerColor = NewFlexNavyLight) {
                                 BOTTOM_TABS.forEach { tab ->
                                     NavigationBarItem(
                                         selected = currentRoute == tab.route,
@@ -104,6 +110,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+                    }
                     }
                 ) { innerPadding ->
                     NavHost(

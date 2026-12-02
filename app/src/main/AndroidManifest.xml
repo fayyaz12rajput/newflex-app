@@ -16,6 +16,10 @@
         android:theme="@style/Theme.NewFlex"
         android:usesCleartextTraffic="false"
         tools:targetApi="34">
+        <!-- AdMob App ID for New Flex (filled in once AdMob issues it). -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-7211548122441212~9298318129" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
