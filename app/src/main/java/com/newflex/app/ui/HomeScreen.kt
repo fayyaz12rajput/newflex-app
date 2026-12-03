@@ -217,7 +217,11 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     row.forEach { item ->
-                        ReleasePosterGridCard(item = item, onClick = { onItemClick(item) })
+                        ReleasePosterGridCard(
+                            item = item,
+                            onClick = { onItemClick(item) },
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                     repeat(3 - row.size) {
                         Spacer(modifier = Modifier.weight(1f))

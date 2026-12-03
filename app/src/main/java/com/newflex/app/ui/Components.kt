@@ -271,10 +271,13 @@ fun ApiKeyNoticeCard() {
 }
 
 @Composable
-fun ReleasePosterGridCard(item: ReleaseItem, onClick: () -> Unit) {
+fun ReleasePosterGridCard(
+    item: ReleaseItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     Column(
-        modifier = Modifier
-            .weight(1f)
+        modifier = modifier
             .clickable { onClick() }
     ) {
         Card(

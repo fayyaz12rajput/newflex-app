@@ -105,14 +105,14 @@ object SpotifyApi {
      * Music page can show a Spotify-style Top Artists row.
      */
     fun newReleasesWithArtists(): Pair<List<ReleaseItem>, List<MusicArtist>> {
-        val body = get("/browse/new-releases?limit=50&country=US") ?: return emptyList() to emptyList()
+        val body = get("/browse/new-releases?limit=50&country=US") ?: return emptyList<ReleaseItem>() to emptyList<MusicArtist>()
         return try {
             val albums = json.decodeFromString<SpotifyAlbumsPage>(body).albums.items
             val artistIds = albums.flatMap { it.artists.map { a -> a.id } }.distinct().take(20)
             val artists = artistsByIds(artistIds)
             albums.map { it.toReleaseItem() } to artists
         } catch (_: Exception) {
-            emptyList() to emptyList()
+            emptyList<ReleaseItem>() to emptyList<MusicArtist>()
         }
     }
 
