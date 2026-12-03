@@ -16,6 +16,7 @@ val NewFlexWhite = Color(0xFFFFFFFF)
 val NewFlexText = Color(0xFFE5E7EB)
 val NewFlexMuted = Color(0xFF9CA3AF)
 val NewFlexGold = Color(0xFFF5C518)
+val NewFlexRed = Color(0xFFC8102E)
 
 private val NewFlexColors = darkColorScheme(
     primary = NewFlexCyan,

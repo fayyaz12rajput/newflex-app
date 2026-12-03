@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -35,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
+import com.newflex.app.data.MusicArtist
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
@@ -49,109 +49,55 @@ enum class BrowseTab { MOVIES, TV, MUSIC }
 fun BrowseScreen(
     tab: BrowseTab,
     viewModel: NewFlexViewModel,
-    onItemClick: (ReleaseItem) -> Unit
+    onItemClick: (ReleaseItem) -> Unit,
+    onPersonClick: (Int) -> Unit = {},
+    onArtistClick: (MusicArtist) -> Unit = {},
+    onOpenLink: (String) -> Unit = {}
 ) {
     when (tab) {
         BrowseTab.MOVIES -> {
             LaunchedEffect(Unit) { viewModel.loadMovies() }
             val loading by viewModel.moviesLoading.collectAsState()
-            val popular by viewModel.popularMovies.collectAsState()
-            val topRated by viewModel.topRatedMovies.collectAsState()
-            val nowPlaying by viewModel.nowPlaying.collectAsState()
-            val upcoming by viewModel.upcoming.collectAsState()
+            val sections by viewModel.movieSections.collectAsState()
             BrowseContent(
                 title = "Movies",
-                subtitle = "New, popular and upcoming films",
+                subtitle = "200+ films — trending, top rated, popular and by genre",
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
-                sections = listOf(
-                    "Now Playing" to nowPlaying,
-                    "Popular Movies" to popular,
-                    "Top Rated" to topRated,
-                    "Coming Soon" to upcoming
-                ),
+                sections = sections,
                 onItemClick = onItemClick
             )
         }
         BrowseTab.TV -> {
             LaunchedEffect(Unit) { viewModel.loadTv() }
             val loading by viewModel.tvLoading.collectAsState()
-            val airing by viewModel.airingToday.collectAsState()
-            val popular by viewModel.popularTv.collectAsState()
-            val topRated by viewModel.topRatedTv.collectAsState()
-            val trending by viewModel.trendingTv.collectAsState()
+            val sections by viewModel.tvSections.collectAsState()
+            val topPeople by viewModel.topPeople.collectAsState()
             BrowseContent(
                 title = "Dramas & TV Shows",
-                subtitle = "New episodes and trending series",
+                subtitle = "200+ shows — airing, popular, top rated and by genre",
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
-                sections = listOf(
-                    "Airing Today" to airing,
-                    "Trending Shows" to trending,
-                    "Popular Shows" to popular,
-                    "Top Rated" to topRated
-                ),
-                onItemClick = onItemClick
+                sections = sections,
+                onItemClick = onItemClick,
+                footer = {
+                    PersonCircleRow(
+                        title = "Top TV Stars",
+                        subtitle = "Most popular actors right now — tap to see their profile",
+                        people = topPeople,
+                        onPersonClick = onPersonClick
+                    )
+                }
             )
         }
         BrowseTab.MUSIC -> {
             LaunchedEffect(Unit) { viewModel.loadMusic() }
-            val loading by viewModel.musicLoading.collectAsState()
-            val topSongs by viewModel.topSongs.collectAsState()
-            val newAlbums by viewModel.newAlbums.collectAsState()
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                item {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "Music",
-                            color = NewFlexWhite,
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "New songs and albums — no key needed",
-                            color = NewFlexMuted,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-                if (loading && topSongs.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(48.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) { CircularProgressIndicator(color = NewFlexCyan) }
-                    }
-                }
-                if (newAlbums.isNotEmpty()) {
-                    item {
-                        ReleaseRowSection(
-                            title = "New Album Releases",
-                            subtitle = "Fresh albums, updated automatically",
-                            items = newAlbums,
-                            onItemClick = onItemClick
-                        )
-                    }
-                }
-                if (topSongs.isNotEmpty()) {
-                    item {
-                        SectionHeader(
-                            title = "Top Songs Right Now",
-                            subtitle = "Most-played songs"
-                        )
-                    }
-                    itemsIndexed(topSongs) { index, song ->
-                        SongRow(item = song, onClick = { onItemClick(song) })
-                        if (index == 4) {
-                            NativeAdBox(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                        }
-                    }
-                }
-                if (!loading && topSongs.isEmpty() && newAlbums.isEmpty()) {
-                    item { EmptyState("Could not load music. Check your connection and try again.") }
-                }
-                item { Spacer(modifier = Modifier.height(16.dp)) }
-            }
+            MusicScreen(
+                viewModel = viewModel,
+                onItemClick = onItemClick,
+                onArtistClick = onArtistClick,
+                onOpenLink = onOpenLink
+            )
         }
     }
 }
@@ -163,7 +109,8 @@ private fun BrowseContent(
     loading: Boolean,
     tmdbConfigured: Boolean,
     sections: List<Pair<String, List<ReleaseItem>>>,
-    onItemClick: (ReleaseItem) -> Unit
+    onItemClick: (ReleaseItem) -> Unit,
+    footer: (@Composable () -> Unit)? = null
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -198,6 +145,9 @@ private fun BrowseContent(
                     )
                 }
             }
+        }
+        if (footer != null) {
+            item { footer() }
         }
         if (!loading && tmdbConfigured && sections.all { it.second.isEmpty() }) {
             item { EmptyState("Nothing here yet. Check your connection and try again.") }

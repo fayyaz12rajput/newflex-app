@@ -21,6 +21,14 @@ android {
         // Until then, Movies/TV show a friendly notice and Music still works.
         buildConfigField("String", "TMDB_API_KEY", "\"${project.findProperty("TMDB_API_KEY") ?: "YOUR_TMDB_API_KEY"}\"")
 
+        // Spotify API credentials (Client Credentials flow, no user login).
+        // Supplied the same way as the TMDB key (-PSPOTIFY_CLIENT_ID=...,
+        // -PSPOTIFY_CLIENT_SECRET=...) from GitHub repo secrets; empty by
+        // default, in which case the Music page uses the iTunes data instead.
+        // NEVER hardcode any credential value here.
+        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${project.findProperty("SPOTIFY_CLIENT_ID") ?: ""}\"")
+        buildConfigField("String", "SPOTIFY_CLIENT_SECRET", "\"${project.findProperty("SPOTIFY_CLIENT_SECRET") ?: ""}\"")
+
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
@@ -79,6 +87,9 @@ dependencies {
 
     // Google Mobile Ads (AdMob banner)
     implementation("com.google.android.gms:play-services-ads:23.0.0")
+
+    // Chrome Custom Tabs — YouTube videos open in real Chrome inside the app
+    implementation("androidx.browser:browser:1.8.0")
 
     // Image loading (posters, artwork)
     implementation("io.coil-kt:coil-compose:2.7.0")

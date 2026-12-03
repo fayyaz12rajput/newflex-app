@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,7 +39,8 @@ fun HomeScreen(
     onSeeAllTrailers: () -> Unit,
     onMoviesTab: () -> Unit,
     onTvTab: () -> Unit,
-    onMusicTab: () -> Unit
+    onMusicTab: () -> Unit,
+    onPersonClick: (Int) -> Unit
 ) {
     val loading by viewModel.homeLoading.collectAsState()
     val trendingMovies by viewModel.trendingMovies.collectAsState()
@@ -46,6 +49,9 @@ fun HomeScreen(
     val trendingTv by viewModel.trendingTv.collectAsState()
     val newAlbums by viewModel.newAlbums.collectAsState()
     val trailers by viewModel.trailers.collectAsState()
+    val allMovies by viewModel.allMovies.collectAsState()
+    val homeGenres by viewModel.homeGenres.collectAsState()
+    val topPeople by viewModel.topPeople.collectAsState()
     val tmdbConfigured = viewModel.tmdbConfigured
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -160,13 +166,26 @@ fun HomeScreen(
                     )
                     Column(
                         modifier = Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         trailers.take(3).forEach { trailer ->
                             TrailerCard(item = trailer, onClick = { onTrailerClick(trailer) })
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+        }
+        // Genre rows: Action, Comedy, Drama, Romance, Horror, Thriller, Sci-Fi, Animation.
+        homeGenres.forEach { (genreTitle, genreItems) ->
+            if (genreItems.isNotEmpty()) {
+                item {
+                    ReleaseRowSection(
+                        title = genreTitle,
+                        items = genreItems,
+                        onItemClick = onItemClick,
+                        onSeeAll = onMoviesTab
+                    )
                 }
             }
         }
@@ -178,6 +197,43 @@ fun HomeScreen(
                     items = newAlbums,
                     onItemClick = onItemClick,
                     onSeeAll = onMusicTab
+                )
+            }
+        }
+        // 200+ movies in one vertical grid (3 columns).
+        if (allMovies.isNotEmpty()) {
+            item {
+                SectionHeader(
+                    title = "All Movies",
+                    subtitle = "${allMovies.size} movies — popular, top rated, trending and more",
+                    onSeeAll = onMoviesTab
+                )
+            }
+            items(allMovies.chunked(3)) { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    row.forEach { item ->
+                        ReleasePosterGridCard(item = item, onClick = { onItemClick(item) })
+                    }
+                    repeat(3 - row.size) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+            }
+        }
+        // Top 10 stars at the very bottom.
+        if (topPeople.isNotEmpty()) {
+            item {
+                PersonCircleRow(
+                    title = "Top 10 Stars",
+                    subtitle = "Most popular actors right now — tap to see their profile",
+                    people = topPeople,
+                    onPersonClick = onPersonClick
                 )
             }
         }

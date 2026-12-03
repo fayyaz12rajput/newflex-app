@@ -65,11 +65,109 @@ object TmdbApi {
     fun nowPlayingMovies(): List<TmdbTitle> = titles("/movie/now_playing")
     fun upcomingMovies(): List<TmdbTitle> = titles("/movie/upcoming")
     fun popularMovies(): List<TmdbTitle> = titles("/movie/popular")
+    fun popularMovies(page: Int): List<TmdbTitle> =
+        titles("/movie/popular", "page" to page.toString())
     fun topRatedMovies(): List<TmdbTitle> = titles("/movie/top_rated")
+    fun topRatedMovies(page: Int): List<TmdbTitle> =
+        titles("/movie/top_rated", "page" to page.toString())
     fun airingTodayTv(): List<TmdbTitle> = titles("/tv/airing_today")
     fun onTheAirTv(): List<TmdbTitle> = titles("/tv/on_the_air")
     fun popularTv(): List<TmdbTitle> = titles("/tv/popular")
+    fun popularTv(page: Int): List<TmdbTitle> =
+        titles("/tv/popular", "page" to page.toString())
     fun topRatedTv(): List<TmdbTitle> = titles("/tv/top_rated")
+    fun topRatedTv(page: Int): List<TmdbTitle> =
+        titles("/tv/top_rated", "page" to page.toString())
+
+    /** Movies of one genre, most popular first (TMDB discover). */
+    fun discoverMovies(genreId: Int, page: Int = 1): List<TmdbTitle> = titles(
+        "/discover/movie",
+        "with_genres" to genreId.toString(),
+        "sort_by" to "popularity.desc",
+        "include_adult" to "false",
+        "page" to page.toString()
+    )
+
+    /** TV shows of one genre, most popular first (TMDB discover). */
+    fun discoverTv(genreId: Int, page: Int = 1): List<TmdbTitle> = titles(
+        "/discover/tv",
+        "with_genres" to genreId.toString(),
+        "sort_by" to "popularity.desc",
+        "include_adult" to "false",
+        "page" to page.toString()
+    )
+
+    /** Top-billed cast of a movie, in billing order. */
+    fun movieCredits(id: Int): List<TmdbCastMember> {
+        val body = get("/movie/$id/credits") ?: return emptyList()
+        return try { json.decodeFromString<TmdbCredits>(body).cast } catch (_: Exception) { emptyList() }
+    }
+
+    /** Top-billed cast of a TV show, in billing order. */
+    fun tvCredits(id: Int): List<TmdbCastMember> {
+        val body = get("/tv/$id/credits") ?: return emptyList()
+        return try { json.decodeFromString<TmdbCredits>(body).cast } catch (_: Exception) { emptyList() }
+    }
+
+    /** Backdrops + posters of a movie (image gallery). */
+    fun movieImages(id: Int): List<String> {
+        val body = get("/movie/$id/images") ?: return emptyList()
+        return try {
+            val parsed = json.decodeFromString<TmdbImages>(body)
+            (parsed.backdrops.take(8) + parsed.posters.take(6)).map { it.url() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Backdrops + posters of a TV show (image gallery). */
+    fun tvImages(id: Int): List<String> {
+        val body = get("/tv/$id/images") ?: return emptyList()
+        return try {
+            val parsed = json.decodeFromString<TmdbImages>(body)
+            (parsed.backdrops.take(8) + parsed.posters.take(6)).map { it.url() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Most popular people (actors) right now. */
+    fun popularPeople(page: Int = 1): List<TmdbPerson> {
+        val body = get("/person/popular", "page" to page.toString()) ?: return emptyList()
+        return try {
+            json.decodeFromString<TmdbPeoplePage>(body).results
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** One person's profile: photo, biography, birthday, birthplace. */
+    fun personDetail(id: Int): TmdbPersonDetail? {
+        val body = get("/person/$id") ?: return null
+        return try { json.decodeFromString<TmdbPersonDetail>(body) } catch (_: Exception) { null }
+    }
+
+    /** Movies a person is known for (cast credits, most popular first). */
+    fun personMovieCredits(id: Int): List<TmdbPersonCredit> {
+        val body = get("/person/$id/movie_credits") ?: return emptyList()
+        return try {
+            json.decodeFromString<TmdbPersonCredits>(body).cast
+                .sortedByDescending { it.voteCount ?: 0 }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** TV shows a person is known for (cast credits, most popular first). */
+    fun personTvCredits(id: Int): List<TmdbPersonCredit> {
+        val body = get("/person/$id/tv_credits") ?: return emptyList()
+        return try {
+            json.decodeFromString<TmdbPersonCredits>(body).cast
+                .sortedByDescending { it.voteCount ?: 0 }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 
     fun search(query: String): List<TmdbTitle> {
         if (query.isBlank()) return emptyList()

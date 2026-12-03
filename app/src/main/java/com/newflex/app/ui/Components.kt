@@ -271,6 +271,171 @@ fun ApiKeyNoticeCard() {
 }
 
 @Composable
+fun ReleasePosterGridCard(item: ReleaseItem, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .clickable { onClick() }
+    ) {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(170.dp),
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = item.title,
+                    modifier = Modifier.fillMaxWidth().height(170.dp),
+                    contentScale = ContentScale.Crop
+                )
+                if (item.rating != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = NewFlexGold,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = String.format("%.1f", item.rating),
+                            color = NewFlexWhite,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = item.title,
+            color = NewFlexWhite,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (item.releaseDate.isNotBlank()) {
+            Text(
+                text = item.releaseDate,
+                color = NewFlexMuted,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** One circular avatar (actor/star) with the name below it. */
+@Composable
+fun PersonCircleCard(person: com.newflex.app.data.TmdbPerson, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .clickable { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AsyncImage(
+            model = person.profileUrl(),
+            contentDescription = person.name,
+            modifier = Modifier
+                .size(76.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape),
+            contentScale = ContentScale.Crop
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = person.name,
+            color = NewFlexWhite,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (!person.knownForDepartment.isNullOrBlank()) {
+            Text(
+                text = person.knownForDepartment ?: "",
+                color = NewFlexMuted,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+/** Horizontal row of circular star avatars. */
+@Composable
+fun PersonCircleRow(
+    title: String,
+    subtitle: String? = null,
+    people: List<com.newflex.app.data.TmdbPerson>,
+    onPersonClick: (Int) -> Unit
+) {
+    if (people.isEmpty()) return
+    Column {
+        SectionHeader(title = title, subtitle = subtitle)
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)
+        ) {
+            items(people) { person ->
+                PersonCircleCard(person = person, onClick = { onPersonClick(person.id) })
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+/** One circular artist avatar (Spotify-style Top Artists row). */
+@Composable
+fun MusicArtistCircleCard(artist: com.newflex.app.data.MusicArtist, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(88.dp)
+            .clickable { onClick() },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AsyncImage(
+            model = artist.imageUrl,
+            contentDescription = artist.name,
+            modifier = Modifier
+                .size(76.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape),
+            contentScale = ContentScale.Crop
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = artist.name,
+            color = NewFlexWhite,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (artist.followers.isNotBlank()) {
+            Text(
+                text = "${artist.followers} followers",
+                color = NewFlexMuted,
+                fontSize = 11.sp,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
 fun EmptyState(text: String) {
     Box(
         modifier = Modifier

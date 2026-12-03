@@ -18,9 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -37,7 +34,9 @@ fun SearchScreen(
     viewModel: NewFlexViewModel,
     onItemClick: (ReleaseItem) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
+    // The query lives in the ViewModel so other screens (e.g. an artist tap
+    // on the Music page) can open Search with a query already filled in.
+    val query by viewModel.searchQuery.collectAsState()
     val results by viewModel.searchResults.collectAsState()
     val searching by viewModel.searching.collectAsState()
 
@@ -58,10 +57,7 @@ fun SearchScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = query,
-                    onValueChange = {
-                        query = it
-                        viewModel.search(it)
-                    },
+                    onValueChange = { viewModel.search(it) },
                     modifier = Modifier.fillMaxWidth(),
                     placeholder = { Text(text = "Search titles, shows, songs…", color = NewFlexMuted) },
                     leadingIcon = {

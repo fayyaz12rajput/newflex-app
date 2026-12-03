@@ -30,9 +30,9 @@ object ItunesApi {
         }
     }
 
-    /** New album releases (Apple Music RSS, US store, 50 items). */
+    /** New album releases (Apple Music RSS, US store, 100 items). */
     fun newReleaseAlbums(): List<ReleaseItem> {
-        val body = get("https://rss.applemarketingtools.com/api/v2/us/music/new-releases/50/albums.json")
+        val body = get("https://rss.applemarketingtools.com/api/v2/us/music/new-releases/100/albums.json")
             ?: return emptyList()
         return try {
             json.decodeFromString<AppleRssFeed>(body).feed.results.map { e ->
@@ -52,15 +52,37 @@ object ItunesApi {
         }
     }
 
-    /** Most-played songs right now (Apple Music RSS, 50 items). */
+    /** Most-played songs right now (Apple Music RSS, 100 items). */
     fun topSongs(): List<ReleaseItem> {
-        val body = get("https://rss.applemarketingtools.com/api/v2/us/music/most-played/50/songs.json")
+        val body = get("https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/songs.json")
             ?: return emptyList()
         return try {
             json.decodeFromString<AppleRssFeed>(body).feed.results.map { e ->
                 ReleaseItem(
                     id = "song-${e.id}",
                     kind = ReleaseKind.MUSIC_SONG,
+                    title = e.name,
+                    subtitle = e.artistName,
+                    posterUrl = e.artworkUrl(),
+                    releaseDate = e.releaseDate?.take(10) ?: "",
+                    genres = e.genres.map { it.name },
+                    externalUrl = e.url
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /** Most-played albums right now (Apple Music RSS, 100 items). */
+    fun topAlbums(): List<ReleaseItem> {
+        val body = get("https://rss.applemarketingtools.com/api/v2/us/music/most-played/100/albums.json")
+            ?: return emptyList()
+        return try {
+            json.decodeFromString<AppleRssFeed>(body).feed.results.map { e ->
+                ReleaseItem(
+                    id = "album-${e.id}",
+                    kind = ReleaseKind.MUSIC_ALBUM,
                     title = e.name,
                     subtitle = e.artistName,
                     posterUrl = e.artworkUrl(),

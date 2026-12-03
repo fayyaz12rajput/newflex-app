@@ -5,49 +5,77 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import com.google.android.gms.ads.MobileAds
-import com.newflex.app.data.ReleaseItem
-import com.newflex.app.data.TrailerItem
-import com.newflex.app.ui.AdsManager
-import com.newflex.app.ui.BannerAd
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.google.android.gms.ads.MobileAds
+import com.newflex.app.data.AuthSession
+import com.newflex.app.data.FlexUser
+import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
+import com.newflex.app.data.SupabaseAuth
+import com.newflex.app.data.TrailerItem
+import com.newflex.app.ui.AccountScreen
+import com.newflex.app.ui.AdsManager
+import com.newflex.app.ui.AuthScreen
+import com.newflex.app.ui.BannerAd
 import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
 import com.newflex.app.ui.DetailScreen
 import com.newflex.app.ui.HomeScreen
+import com.newflex.app.ui.ImageViewerScreen
 import com.newflex.app.ui.InAppBrowserScreen
+import com.newflex.app.ui.PersonScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
+import com.newflex.app.ui.openInCustomTab
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavy
 import com.newflex.app.ui.theme.NewFlexNavyLight
+import com.newflex.app.ui.theme.NewFlexRed
 import com.newflex.app.ui.theme.NewFlexTheme
 import com.newflex.app.ui.theme.NewFlexWhite
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class BottomTab(
     val route: String,
@@ -63,6 +91,15 @@ private val BOTTOM_TABS = listOf(
     BottomTab("search", "Search", Icons.Filled.Search)
 )
 
+/** Routes that show the top bar (logo + search + account). */
+private val TOP_BAR_ROUTES = BOTTOM_TABS.map { it.route } + "trailers"
+
+private sealed interface AuthState {
+    data object Checking : AuthState
+    data object LoggedOut : AuthState
+    data class LoggedIn(val user: FlexUser, val accessToken: String) : AuthState
+}
+
 class MainActivity : ComponentActivity() {
     private val viewModel: NewFlexViewModel by viewModels()
 
@@ -73,167 +110,348 @@ class MainActivity : ComponentActivity() {
         AdsManager.loadRewarded(this)
         setContent {
             NewFlexTheme {
-                val navController = rememberNavController()
-                val backStackEntry by navController.currentBackStackEntryAsState()
-                val currentRoute = backStackEntry?.destination?.route ?: "home"
-                val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
-                // Interstitial before opening a detail; rewarded before a trailer.
-                // If no ad is ready yet, navigation happens immediately.
-                val openDetail: (ReleaseItem) -> Unit = { item ->
-                    AdsManager.showInterstitial(this@MainActivity) {
-                        navController.navigate("detail/${item.kind.name}/${item.id}")
-                    }
-                }
-                val openTrailer: (TrailerItem) -> Unit = { trailer ->
-                    AdsManager.showRewarded(this@MainActivity) {
-                        // Trailer plays inside the app (YouTube embed),
-                        // never opens the YouTube app or browser.
-                        navController.navigate("player/${trailer.youtubeKey}")
+                val context = LocalContext.current
+                var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
+
+                // Restore the saved session: the token is validated against
+                // Supabase, so a logged-in user stays logged in.
+                LaunchedEffect(Unit) {
+                    val saved = AuthSession.load(context)
+                    if (saved == null) {
+                        authState = AuthState.LoggedOut
+                    } else {
+                        val user = withContext(Dispatchers.IO) {
+                            SupabaseAuth.getUser(saved.accessToken)
+                        }
+                        if (user != null) {
+                            authState = AuthState.LoggedIn(user, saved.accessToken)
+                        } else {
+                            AuthSession.clear(context)
+                            authState = AuthState.LoggedOut
+                        }
                     }
                 }
 
-                Scaffold(
-                    containerColor = NewFlexNavy,
-                    bottomBar = {
-                        if (showBottomBar) {
-                            Column {
-                                BannerAd()
-                                NavigationBar(containerColor = NewFlexNavyLight) {
-                                BOTTOM_TABS.forEach { tab ->
-                                    NavigationBarItem(
-                                        selected = currentRoute == tab.route,
-                                        onClick = {
-                                            navController.navigate(tab.route) {
-                                                popUpTo("home") { saveState = true }
-                                                launchSingleTop = true
-                                                restoreState = true
-                                            }
-                                        },
-                                        icon = {
-                                            Icon(
-                                                imageVector = tab.icon,
-                                                contentDescription = tab.label
-                                            )
-                                        },
-                                        label = { Text(text = tab.label) },
-                                        colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = NewFlexCyan,
-                                            selectedTextColor = NewFlexCyan,
-                                            unselectedIconColor = NewFlexMuted,
-                                            unselectedTextColor = NewFlexMuted,
-                                            indicatorColor = NewFlexNavy
-                                        )
+                val loggedIn = authState is AuthState.LoggedIn
+                val handleAuthSuccess: (FlexUser, String, String) -> Unit = { user, access, refresh ->
+                    AuthSession.save(context, user, access, refresh)
+                    authState = AuthState.LoggedIn(user, access)
+                }
+
+                when (authState) {
+                    AuthState.Checking -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) { CircularProgressIndicator(color = NewFlexCyan) }
+                    }
+                    else -> key(authState) {
+                        MainNav(
+                            viewModel = viewModel,
+                            startDestination = if (loggedIn) "home" else "auth",
+                            loggedIn = loggedIn,
+                            authState = authState,
+                            onAuthSuccess = handleAuthSuccess,
+                            onLogout = {
+                                AuthSession.clear(context)
+                                authState = AuthState.LoggedOut
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainNav(
+    viewModel: NewFlexViewModel,
+    startDestination: String,
+    loggedIn: Boolean,
+    authState: AuthState,
+    onAuthSuccess: (FlexUser, String, String) -> Unit,
+    onLogout: () -> Unit
+) {
+    val activity = LocalContext.current as ComponentActivity
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: "home"
+    val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
+    val showTopBar = TOP_BAR_ROUTES.any { it == currentRoute }
+
+    // Interstitial before opening a detail; rewarded before the main trailer.
+    // If no ad is ready yet, the action happens immediately.
+    val openDetail: (ReleaseItem) -> Unit = { item ->
+        AdsManager.showInterstitial(activity) {
+            navController.navigate("detail/${item.kind.name}/${item.id}")
+        }
+    }
+    // Trailers open in Chrome Custom Tabs (real Chrome inside the app,
+    // plays without any YouTube login). Falls back to the in-app WebView
+    // player when no Custom Tabs browser is available.
+    val openTrailer: (TrailerItem) -> Unit = { trailer ->
+        AdsManager.showRewarded(activity) {
+            val opened = openInCustomTab(activity, trailer.youtubeUrl)
+            if (!opened) {
+                navController.navigate("player/${trailer.youtubeKey}")
+            }
+        }
+    }
+    val openVideoInApp: (String) -> Unit = { videoUrl ->
+        val opened = openInCustomTab(activity, videoUrl)
+        if (!opened) {
+            navController.navigate("web/${Uri.encode(videoUrl)}")
+        }
+    }
+    val openPerson: (Int) -> Unit = { personId ->
+        navController.navigate("person/$personId")
+    }
+
+    Scaffold(
+        containerColor = NewFlexNavy,
+        topBar = {
+            if (showTopBar) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = NewFlexNavy),
+                    title = {
+                        Text(
+                            text = "New Flex",
+                            color = NewFlexRed,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = {
+                            navController.navigate("search") {
+                                popUpTo("home") { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search",
+                                tint = NewFlexWhite
+                            )
+                        }
+                        IconButton(onClick = {
+                            if (loggedIn) {
+                                navController.navigate("account")
+                            } else {
+                                navController.navigate("auth")
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.AccountCircle,
+                                contentDescription = "Account",
+                                tint = NewFlexWhite
+                            )
+                        }
+                    }
+                )
+            }
+        },
+        bottomBar = {
+            if (showBottomBar) {
+                Column {
+                    BannerAd()
+                    NavigationBar(containerColor = NewFlexNavyLight) {
+                        BOTTOM_TABS.forEach { tab ->
+                            NavigationBarItem(
+                                selected = currentRoute == tab.route,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo("home") { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = tab.icon,
+                                        contentDescription = tab.label
                                     )
-                                }
-                            }
-                        }
-                    }
-                    }
-                ) { innerPadding ->
-                    NavHost(
-                        navController = navController,
-                        startDestination = "home",
-                        modifier = Modifier.padding(innerPadding)
-                    ) {
-                        composable("home") {
-                            HomeScreen(
-                                viewModel = viewModel,
-                                onItemClick = openDetail,
-                                onTrailerClick = openTrailer,
-                                onSeeAllTrailers = { navController.navigate("trailers") },
-                                onMoviesTab = { navController.navigate("movies") },
-                                onTvTab = { navController.navigate("tv") },
-                                onMusicTab = { navController.navigate("music") }
-                            )
-                        }
-                        composable("movies") {
-                            BrowseScreen(
-                                tab = BrowseTab.MOVIES,
-                                viewModel = viewModel,
-                                onItemClick = openDetail
-                            )
-                        }
-                        composable("tv") {
-                            BrowseScreen(
-                                tab = BrowseTab.TV,
-                                viewModel = viewModel,
-                                onItemClick = openDetail
-                            )
-                        }
-                        composable("music") {
-                            BrowseScreen(
-                                tab = BrowseTab.MUSIC,
-                                viewModel = viewModel,
-                                onItemClick = openDetail
-                            )
-                        }
-                        composable("search") {
-                            SearchScreen(
-                                viewModel = viewModel,
-                                onItemClick = openDetail
-                            )
-                        }
-                        composable("trailers") {
-                            TrailersScreen(
-                                viewModel = viewModel,
-                                onTrailerClick = openTrailer
-                            )
-                        }
-                        composable(
-                            "detail/{kind}/{id}",
-                            arguments = listOf(
-                                navArgument("kind") { type = NavType.StringType },
-                                navArgument("id") { type = NavType.StringType }
-                            )
-                        ) { entry ->
-                            val kindName = entry.arguments?.getString("kind") ?: "MOVIE"
-                            val id = entry.arguments?.getString("id") ?: ""
-                            val kind = try {
-                                ReleaseKind.valueOf(kindName)
-                            } catch (_: IllegalArgumentException) {
-                                ReleaseKind.MOVIE
-                            }
-                            DetailScreen(
-                                kind = kind,
-                                id = id,
-                                viewModel = viewModel,
-                                onBack = { navController.popBackStack() },
-                                onTrailerClick = openTrailer,
-                                onOpenLink = { link ->
-                                    navController.navigate("web/${Uri.encode(link)}")
-                                }
-                            )
-                        }
-                        composable(
-                            "player/{key}",
-                            arguments = listOf(
-                                navArgument("key") { type = NavType.StringType }
-                            )
-                        ) { entry ->
-                            val key = entry.arguments?.getString("key") ?: ""
-                            InAppBrowserScreen(
-                                url = "https://www.youtube.com/embed/$key?autoplay=1&rel=0",
-                                title = "Trailer",
-                                onBack = { navController.popBackStack() }
-                            )
-                        }
-                        composable(
-                            "web/{url}",
-                            arguments = listOf(
-                                navArgument("url") { type = NavType.StringType }
-                            )
-                        ) { entry ->
-                            val link = entry.arguments?.getString("url")?.let {
-                                Uri.decode(it)
-                            } ?: ""
-                            InAppBrowserScreen(
-                                url = link,
-                                title = "New Flex",
-                                onBack = { navController.popBackStack() }
+                                },
+                                label = { Text(text = tab.label) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = NewFlexCyan,
+                                    selectedTextColor = NewFlexCyan,
+                                    unselectedIconColor = NewFlexMuted,
+                                    unselectedTextColor = NewFlexMuted,
+                                    indicatorColor = NewFlexNavy
+                                )
                             )
                         }
                     }
                 }
+            }
+        }
+    ) { innerPadding ->
+        NavHost(
+            navController = navController,
+            startDestination = startDestination,
+            modifier = Modifier.padding(innerPadding)
+        ) {
+            composable("auth") {
+                AuthScreen(onAuthSuccess = onAuthSuccess)
+            }
+            composable("account") {
+                val state = authState as? AuthState.LoggedIn
+                if (state != null) {
+                    AccountScreen(
+                        user = state.user,
+                        accessToken = state.accessToken,
+                        onBack = { navController.popBackStack() },
+                        onLogout = onLogout
+                    )
+                } else {
+                    AuthScreen(onAuthSuccess = onAuthSuccess)
+                }
+            }
+            composable("home") {
+                HomeScreen(
+                    viewModel = viewModel,
+                    onItemClick = openDetail,
+                    onTrailerClick = openTrailer,
+                    onSeeAllTrailers = { navController.navigate("trailers") },
+                    onMoviesTab = { navController.navigate("movies") },
+                    onTvTab = { navController.navigate("tv") },
+                    onMusicTab = { navController.navigate("music") },
+                    onPersonClick = openPerson
+                )
+            }
+            composable("movies") {
+                BrowseScreen(
+                    tab = BrowseTab.MOVIES,
+                    viewModel = viewModel,
+                    onItemClick = openDetail
+                )
+            }
+            composable("tv") {
+                BrowseScreen(
+                    tab = BrowseTab.TV,
+                    viewModel = viewModel,
+                    onItemClick = openDetail,
+                    onPersonClick = openPerson
+                )
+            }
+            composable("music") {
+                BrowseScreen(
+                    tab = BrowseTab.MUSIC,
+                    viewModel = viewModel,
+                    onItemClick = openDetail,
+                    onArtistClick = { artist ->
+                        viewModel.search(artist.name)
+                        navController.navigate("search") {
+                            popUpTo("home") { saveState = true }
+                            launchSingleTop = true
+                            restoreState = true
+                        }
+                    },
+                    onOpenLink = openVideoInApp
+                )
+            }
+            composable("search") {
+                SearchScreen(
+                    viewModel = viewModel,
+                    onItemClick = openDetail
+                )
+            }
+            composable("trailers") {
+                TrailersScreen(
+                    viewModel = viewModel,
+                    onTrailerClick = openTrailer
+                )
+            }
+            composable(
+                "detail/{kind}/{id}",
+                arguments = listOf(
+                    navArgument("kind") { type = NavType.StringType },
+                    navArgument("id") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val kindName = entry.arguments?.getString("kind") ?: "MOVIE"
+                val id = entry.arguments?.getString("id") ?: ""
+                val kind = try {
+                    ReleaseKind.valueOf(kindName)
+                } catch (_: IllegalArgumentException) {
+                    ReleaseKind.MOVIE
+                }
+                DetailScreen(
+                    kind = kind,
+                    id = id,
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onTrailerClick = openTrailer,
+                    onOpenLink = openVideoInApp,
+                    onPersonClick = openPerson,
+                    onVideoClick = { video ->
+                        // Extra videos play straight away (no rewarded ad).
+                        openVideoInApp("https://www.youtube.com/watch?v=${video.key}")
+                    },
+                    onImageClick = { imageUrl ->
+                        navController.navigate("image/${Uri.encode(imageUrl)}")
+                    }
+                )
+            }
+            composable(
+                "person/{id}",
+                arguments = listOf(
+                    navArgument("id") { type = NavType.IntType }
+                )
+            ) { entry ->
+                val personId = entry.arguments?.getInt("id") ?: 0
+                PersonScreen(
+                    personId = personId,
+                    viewModel = viewModel,
+                    onBack = { navController.popBackStack() },
+                    onItemClick = openDetail
+                )
+            }
+            composable(
+                "image/{url}",
+                arguments = listOf(
+                    navArgument("url") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val imageUrl = entry.arguments?.getString("url")?.let {
+                    Uri.decode(it)
+                } ?: ""
+                ImageViewerScreen(
+                    imageUrl = imageUrl,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                "player/{key}",
+                arguments = listOf(
+                    navArgument("key") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val key = entry.arguments?.getString("key") ?: ""
+                InAppBrowserScreen(
+                    url = "https://www.youtube.com/embed/$key?autoplay=1&rel=0",
+                    title = "Trailer",
+                    onBack = { navController.popBackStack() }
+                )
+            }
+            composable(
+                "web/{url}",
+                arguments = listOf(
+                    navArgument("url") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val link = entry.arguments?.getString("url")?.let {
+                    Uri.decode(it)
+                } ?: ""
+                InAppBrowserScreen(
+                    url = link,
+                    title = "New Flex",
+                    onBack = { navController.popBackStack() }
+                )
             }
         }
     }

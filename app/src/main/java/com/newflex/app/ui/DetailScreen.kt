@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -36,12 +40,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.ProviderInfo
 import com.newflex.app.data.ReleaseKind
+import com.newflex.app.data.TmdbVideo
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
@@ -57,7 +63,10 @@ fun DetailScreen(
     viewModel: NewFlexViewModel,
     onBack: () -> Unit,
     onTrailerClick: (TrailerItem) -> Unit,
-    onOpenLink: (String) -> Unit
+    onOpenLink: (String) -> Unit,
+    onPersonClick: (Int) -> Unit,
+    onVideoClick: (TmdbVideo) -> Unit,
+    onImageClick: (String) -> Unit
 ) {
     val detail by viewModel.detail.collectAsState()
 
@@ -210,6 +219,170 @@ fun DetailScreen(
                         Text(text = "Watch Trailer", color = NewFlexWhite)
                     }
                 }
+                // Costing: budget and box-office revenue.
+                if (detail.budget > 0 || detail.revenue > 0) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Costing",
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        if (detail.budget > 0) {
+                            Column {
+                                Text(text = "Budget", color = NewFlexMuted, fontSize = 12.sp)
+                                Text(
+                                    text = formatMoney(detail.budget),
+                                    color = NewFlexWhite,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        if (detail.revenue > 0) {
+                            Column {
+                                Text(text = "Revenue", color = NewFlexMuted, fontSize = 12.sp)
+                                Text(
+                                    text = formatMoney(detail.revenue),
+                                    color = NewFlexWhite,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+                // Cast: photos + names, tap to open the person's profile.
+                if (detail.cast.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Top Cast",
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(detail.cast) { member ->
+                            Column(
+                                modifier = Modifier
+                                    .width(84.dp)
+                                    .clickable { onPersonClick(member.id) },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                AsyncImage(
+                                    model = member.profileUrl(),
+                                    contentDescription = member.name,
+                                    modifier = Modifier
+                                        .size(72.dp)
+                                        .clip(CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = member.name,
+                                    color = NewFlexWhite,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (!member.character.isNullOrBlank()) {
+                                    Text(
+                                        text = member.character ?: "",
+                                        color = NewFlexMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                // Images gallery: backdrops + posters, tap to view large.
+                if (detail.images.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Photos",
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(detail.images) { imageUrl ->
+                            AsyncImage(
+                                model = imageUrl,
+                                contentDescription = "Photo",
+                                modifier = Modifier
+                                    .width(150.dp)
+                                    .height(100.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onImageClick(imageUrl) },
+                                contentScale = ContentScale.Crop
+                            )
+                        }
+                    }
+                }
+                // All videos (not only the trailer), each playable in-app.
+                if (detail.videos.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Videos",
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "All videos play inside the app — no YouTube login needed",
+                        color = NewFlexMuted,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    detail.videos.forEach { video ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onVideoClick(video) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Card(
+                                shape = CircleShape,
+                                colors = CardDefaults.cardColors(containerColor = NewFlexViolet)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    tint = NewFlexWhite,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .padding(6.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = video.name,
+                                    color = NewFlexWhite,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = video.type,
+                                    color = NewFlexMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
                 if (item.externalUrl != null &&
                     (kind == ReleaseKind.MUSIC_ALBUM || kind == ReleaseKind.MUSIC_SONG)
                 ) {
@@ -252,6 +425,16 @@ fun DetailScreen(
         }
             }
         }
+    }
+}
+
+/** Readable money: 190000000 -> $190M, 1200000000 -> $1.2B. */
+private fun formatMoney(value: Long): String {
+    return when {
+        value >= 1_000_000_000 -> "$" + String.format("%.1f", value / 1_000_000_000.0) + "B"
+        value >= 1_000_000 -> "$" + String.format("%.0f", value / 1_000_000.0) + "M"
+        value >= 1_000 -> "$" + (value / 1_000) + "K"
+        else -> "$$value"
     }
 }
 
