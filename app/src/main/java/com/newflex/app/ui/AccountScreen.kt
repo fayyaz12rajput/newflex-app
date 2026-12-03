@@ -17,8 +17,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -50,16 +55,21 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * My Account — shows the logged-in user's email and country, lets them
- * change their password, and log out.
+ * My Account — shows the logged-in user's email, lets them edit their
+ * profile (name and country), change their password, and log out.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountScreen(
     user: FlexUser,
     accessToken: String,
     onBack: () -> Unit,
-    onLogout: () -> Unit
+    onLogout: () -> Unit,
+    onProfileUpdated: (FlexUser) -> Unit
 ) {
+    var name by remember { mutableStateOf(user.name) }
+    var country by remember { mutableStateOf(user.country) }
+    var countryExpanded by remember { mutableStateOf(false) }
     var newPassword by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -76,6 +86,29 @@ fun AccountScreen(
         focusedLabelColor = NewFlexCyan,
         unfocusedLabelColor = NewFlexMuted
     )
+
+    fun doSaveProfile() {
+        error = null
+        info = null
+        if (country.isBlank()) {
+            error = "Please select your country."
+            return
+        }
+        busy = true
+        scope.launch {
+            val saveError = withContext(Dispatchers.IO) {
+                SupabaseAuth.updateProfile(accessToken, name, country)
+            }
+            busy = false
+            if (saveError != null) {
+                error = saveError
+            } else {
+                val updated = user.copy(name = name.trim(), country = country)
+                onProfileUpdated(updated)
+                info = "Your profile has been updated."
+            }
+        }
+    }
 
     fun doChangePassword() {
         error = null
@@ -135,12 +168,97 @@ fun AccountScreen(
                 Text(text = "Email", color = NewFlexMuted, fontSize = 13.sp)
                 Text(text = user.email, color = NewFlexWhite, fontSize = 16.sp)
                 Spacer(modifier = Modifier.height(12.dp))
+                Text(text = "Name", color = NewFlexMuted, fontSize = 13.sp)
+                Text(
+                    text = user.name.ifBlank { "Not set" },
+                    color = NewFlexWhite,
+                    fontSize = 16.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
                 Text(text = "Country", color = NewFlexMuted, fontSize = 13.sp)
                 Text(
                     text = user.country.ifBlank { "Not set" },
                     color = NewFlexWhite,
                     fontSize = 16.sp
                 )
+            }
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Edit Profile",
+            color = NewFlexWhite,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Change your name or country any time.",
+            color = NewFlexMuted,
+            fontSize = 13.sp
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; error = null; info = null },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(text = "Your name") },
+            singleLine = true,
+            colors = fieldColors
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        ExposedDropdownMenuBox(
+            expanded = countryExpanded,
+            onExpandedChange = { countryExpanded = it }
+        ) {
+            OutlinedTextField(
+                value = country,
+                onValueChange = {},
+                modifier = Modifier
+                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                    .fillMaxWidth(),
+                readOnly = true,
+                label = { Text(text = "Country") },
+                trailingIcon = {
+                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = countryExpanded)
+                },
+                colors = fieldColors
+            )
+            ExposedDropdownMenu(
+                expanded = countryExpanded,
+                onDismissRequest = { countryExpanded = false }
+            ) {
+                COUNTRIES.forEach { item ->
+                    DropdownMenuItem(
+                        text = { Text(text = item, color = NewFlexWhite) },
+                        onClick = {
+                            country = item
+                            countryExpanded = false
+                            error = null
+                        }
+                    )
+                }
+            }
+        }
+        Spacer(modifier = Modifier.height(12.dp))
+        if (error != null) {
+            Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (info != null) {
+            Text(text = info ?: "", color = NewFlexCyan, fontSize = 14.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        Button(
+            onClick = { doSaveProfile() },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+        ) {
+            if (busy) {
+                CircularProgressIndicator(color = NewFlexWhite)
+            } else {
+                Text(text = "Save Profile", color = NewFlexWhite, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(modifier = Modifier.height(24.dp))

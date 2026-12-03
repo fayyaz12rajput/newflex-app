@@ -21,6 +21,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -56,16 +57,6 @@ import kotlin.random.Random
 
 private enum class AuthMode { LOGIN, SIGNUP, FORGOT }
 
-/** Pakistan first, then common countries. */
-private val COUNTRIES = listOf(
-    "Pakistan", "India", "Bangladesh", "Afghanistan", "Nepal", "Sri Lanka",
-    "United Arab Emirates", "Saudi Arabia", "Qatar", "Kuwait", "Oman", "Bahrain",
-    "Turkey", "United Kingdom", "United States", "Canada", "Australia",
-    "Germany", "France", "Netherlands", "Spain", "Italy",
-    "Malaysia", "Indonesia", "Thailand", "Philippines", "Japan", "South Korea", "China",
-    "Brazil", "Mexico", "Nigeria", "Kenya", "South Africa", "Egypt", "Other"
-)
-
 private fun isValidEmail(email: String): Boolean =
     email.isNotBlank() && Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
 
@@ -77,11 +68,15 @@ private fun isValidEmail(email: String): Boolean =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AuthScreen(onAuthSuccess: (FlexUser, String, String) -> Unit) {
+fun AuthScreen(
+    onAuthSuccess: (FlexUser, String, String) -> Unit,
+    onContinueAsGuest: () -> Unit
+) {
     var mode by remember { mutableStateOf(AuthMode.SIGNUP) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
     var country by remember { mutableStateOf("") }
     var countryExpanded by remember { mutableStateOf(false) }
     var humanChecked by remember { mutableStateOf(false) }
@@ -163,7 +158,7 @@ fun AuthScreen(onAuthSuccess: (FlexUser, String, String) -> Unit) {
         }
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { SupabaseAuth.signUp(email, password, country) }
+            val result = withContext(Dispatchers.IO) { SupabaseAuth.signUp(email, password, country, name) }
             busy = false
             when (result) {
                 is AuthResult.Success -> onAuthSuccess(result.user, result.accessToken, result.refreshToken)
@@ -244,6 +239,17 @@ fun AuthScreen(onAuthSuccess: (FlexUser, String, String) -> Unit) {
         }
 
         if (mode == AuthMode.SIGNUP) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it; error = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Your name (optional)") },
+                placeholder = { Text(text = "Your name", color = NewFlexMuted) },
+                singleLine = true,
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+
             OutlinedTextField(
                 value = confirmPassword,
                 onValueChange = { confirmPassword = it; error = null },
@@ -425,5 +431,19 @@ fun AuthScreen(onAuthSuccess: (FlexUser, String, String) -> Unit) {
             }
         }
         Spacer(modifier = Modifier.height(16.dp))
+        OutlinedButton(
+            onClick = onContinueAsGuest,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "Continue as Guest", color = NewFlexCyan, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Browse without an account. You can log in or sign up any time from the Account icon.",
+            color = NewFlexMuted,
+            fontSize = 12.sp,
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }

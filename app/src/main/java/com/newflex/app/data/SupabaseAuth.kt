@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
  * password, then log in with it. A Change Password option is also on the
  * Account screen for logged-in users.
  */
-data class FlexUser(val email: String, val country: String)
+data class FlexUser(val email: String, val country: String, val name: String = "")
 
 sealed class AuthResult {
     data class Success(val user: FlexUser, val accessToken: String, val refreshToken: String) : AuthResult()
@@ -64,7 +64,8 @@ object SupabaseAuth {
             if (email.isBlank()) return null
             val meta = userObj["user_metadata"]?.jsonObject
             val country = meta?.get("country")?.jsonPrimitive?.content ?: ""
-            FlexUser(email = email, country = country)
+            val name = meta?.get("name")?.jsonPrimitive?.content ?: ""
+            FlexUser(email = email, country = country, name = name)
         } catch (_: Exception) {
             null
         }
@@ -93,12 +94,13 @@ object SupabaseAuth {
         }
     }
 
-    fun signUp(email: String, password: String, country: String): AuthResult {
+    fun signUp(email: String, password: String, country: String, name: String = ""): AuthResult {
         val cleanEmail = email.trim()
         val cleanCountry = country.replace("\"", "").replace("\\", "")
+        val cleanName = name.trim().replace("\"", "").replace("\\", "")
         val payload = """
             {"email":"$cleanEmail","password":"$password",
-             "data":{"country":"$cleanCountry"}}
+             "data":{"country":"$cleanCountry","name":"$cleanName"}}
         """.trimIndent()
         val request = baseRequest("/auth/v1/signup")
             .post(payload.toRequestBody(jsonMedia))
@@ -174,6 +176,31 @@ object SupabaseAuth {
     }
 
     /**
+     * Updates the logged-in user's profile (name and country, stored in
+     * Supabase user_metadata). Returns null on success, or an error message.
+     */
+    fun updateProfile(accessToken: String, name: String, country: String): String? {
+        val cleanName = name.trim().replace("\"", "").replace("\\", "")
+        val cleanCountry = country.replace("\"", "").replace("\\", "")
+        val payload = """{"data":{"name":"$cleanName","country":"$cleanCountry"}}"""
+        val request = userRequest(accessToken, "/auth/v1/user")
+            .put(payload.toRequestBody(jsonMedia))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    errorMessage(body, "Could not save your profile. Please log in again and try.")
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            "Network error: ${e.message ?: "could not reach the server"}. Please check your connection."
+        }
+    }
+
+    /**
      * Changes the password of the logged-in user (uses the saved access token).
      * Returns null on success, or an error message to show.
      */
@@ -216,6 +243,7 @@ object AuthSession {
     private const val KEY_REFRESH = "refresh_token"
     private const val KEY_EMAIL = "email"
     private const val KEY_COUNTRY = "country"
+    private const val KEY_NAME = "name"
 
     data class SavedSession(
         val accessToken: String,
@@ -230,6 +258,16 @@ object AuthSession {
             .putString(KEY_REFRESH, refreshToken)
             .putString(KEY_EMAIL, user.email)
             .putString(KEY_COUNTRY, user.country)
+            .putString(KEY_NAME, user.name)
+            .apply()
+    }
+
+    /** Updates only the stored profile fields (name/country), keeping tokens. */
+    fun updateUser(context: Context, user: FlexUser) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_EMAIL, user.email)
+            .putString(KEY_COUNTRY, user.country)
+            .putString(KEY_NAME, user.name)
             .apply()
     }
 

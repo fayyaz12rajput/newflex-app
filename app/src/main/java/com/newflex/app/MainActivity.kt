@@ -96,7 +96,8 @@ private val TOP_BAR_ROUTES = BOTTOM_TABS.map { it.route } + "trailers"
 
 private sealed interface AuthState {
     data object Checking : AuthState
-    data object LoggedOut : AuthState
+    /** No account needed — the app opens straight into browsing. */
+    data object Guest : AuthState
     data class LoggedIn(val user: FlexUser, val accessToken: String) : AuthState
 }
 
@@ -114,11 +115,12 @@ class MainActivity : ComponentActivity() {
                 var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
 
                 // Restore the saved session: the token is validated against
-                // Supabase, so a logged-in user stays logged in.
+                // Supabase, so a logged-in user stays logged in. With no
+                // saved session the app opens as a guest — login is optional.
                 LaunchedEffect(Unit) {
                     val saved = AuthSession.load(context)
                     if (saved == null) {
-                        authState = AuthState.LoggedOut
+                        authState = AuthState.Guest
                     } else {
                         val user = withContext(Dispatchers.IO) {
                             SupabaseAuth.getUser(saved.accessToken)
@@ -127,7 +129,7 @@ class MainActivity : ComponentActivity() {
                             authState = AuthState.LoggedIn(user, saved.accessToken)
                         } else {
                             AuthSession.clear(context)
-                            authState = AuthState.LoggedOut
+                            authState = AuthState.Guest
                         }
                     }
                 }
@@ -136,6 +138,13 @@ class MainActivity : ComponentActivity() {
                 val handleAuthSuccess: (FlexUser, String, String) -> Unit = { user, access, refresh ->
                     AuthSession.save(context, user, access, refresh)
                     authState = AuthState.LoggedIn(user, access)
+                }
+                val handleProfileUpdated: (FlexUser) -> Unit = { updatedUser ->
+                    AuthSession.updateUser(context, updatedUser)
+                    val current = authState as? AuthState.LoggedIn
+                    if (current != null) {
+                        authState = AuthState.LoggedIn(updatedUser, current.accessToken)
+                    }
                 }
 
                 when (authState) {
@@ -148,13 +157,14 @@ class MainActivity : ComponentActivity() {
                     else -> key(authState) {
                         MainNav(
                             viewModel = viewModel,
-                            startDestination = if (loggedIn) "home" else "auth",
+                            startDestination = "home",
                             loggedIn = loggedIn,
                             authState = authState,
                             onAuthSuccess = handleAuthSuccess,
+                            onProfileUpdated = handleProfileUpdated,
                             onLogout = {
                                 AuthSession.clear(context)
-                                authState = AuthState.LoggedOut
+                                authState = AuthState.Guest
                             }
                         )
                     }
@@ -172,6 +182,7 @@ private fun MainNav(
     loggedIn: Boolean,
     authState: AuthState,
     onAuthSuccess: (FlexUser, String, String) -> Unit,
+    onProfileUpdated: (FlexUser) -> Unit,
     onLogout: () -> Unit
 ) {
     val activity = LocalContext.current as ComponentActivity
@@ -296,7 +307,14 @@ private fun MainNav(
             modifier = Modifier.padding(innerPadding)
         ) {
             composable("auth") {
-                AuthScreen(onAuthSuccess = onAuthSuccess)
+                AuthScreen(
+                    onAuthSuccess = onAuthSuccess,
+                    onContinueAsGuest = {
+                        if (!navController.popBackStack()) {
+                            navController.navigate("home")
+                        }
+                    }
+                )
             }
             composable("account") {
                 val state = authState as? AuthState.LoggedIn
@@ -305,10 +323,18 @@ private fun MainNav(
                         user = state.user,
                         accessToken = state.accessToken,
                         onBack = { navController.popBackStack() },
-                        onLogout = onLogout
+                        onLogout = onLogout,
+                        onProfileUpdated = onProfileUpdated
                     )
                 } else {
-                    AuthScreen(onAuthSuccess = onAuthSuccess)
+                    AuthScreen(
+                        onAuthSuccess = onAuthSuccess,
+                        onContinueAsGuest = {
+                            if (!navController.popBackStack()) {
+                                navController.navigate("home")
+                            }
+                        }
+                    )
                 }
             }
             composable("home") {
