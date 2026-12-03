@@ -11,9 +11,9 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 import com.google.android.gms.ads.rewarded.RewardedAd
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback
 
-const val ADMOB_INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-7211548122441212/9943904125"
-const val ADMOB_REWARDED_AD_UNIT_ID = "ca-app-pub-7211548122441212/7183290677"
-const val ADMOB_NATIVE_AD_UNIT_ID = "ca-app-pub-7211548122441212/3873319794"
+const val ADMOB_INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-7211548122441212/3594207485"
+const val ADMOB_REWARDED_AD_UNIT_ID = "ca-app-pub-7211548122441212/3478482409"
+const val ADMOB_NATIVE_AD_UNIT_ID = "ca-app-pub-7211548122441212/6222571952"
 
 /**
  * Full-screen ads for New Flex.

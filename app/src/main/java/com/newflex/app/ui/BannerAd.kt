@@ -13,7 +13,7 @@ import com.google.android.gms.ads.AdView
  * The ad unit ID comes from AdMob (Apps > New Flex > Ad units > New Flex Banner).
  * While the account is still being verified, AdMob may serve test/limited ads.
  */
-const val ADMOB_BANNER_AD_UNIT_ID = "ca-app-pub-7211548122441212/9569780864"
+const val ADMOB_BANNER_AD_UNIT_ID = "ca-app-pub-7211548122441212/9844755219"
 
 @Composable
 fun BannerAd(modifier: Modifier = Modifier) {
