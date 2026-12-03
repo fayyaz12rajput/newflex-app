@@ -12,8 +12,8 @@ android {
         applicationId = "com.newflex.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.2"
 
         // Free TMDB API key (v3). Get one at themoviedb.org > Settings > API.
         // The key is passed at build time as a Gradle property (-PTMDB_API_KEY=...)
@@ -93,6 +93,9 @@ dependencies {
 
     // Image loading (posters, artwork)
     implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // Daily release alerts (local WorkManager, no FCM server)
+    implementation("androidx.work:work-runtime-ktx:2.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")

@@ -9,13 +9,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -29,6 +34,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +42,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -46,11 +54,15 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import coil.compose.AsyncImage
 import com.google.android.gms.ads.MobileAds
+import com.newflex.app.data.AppUpdateInfo
+import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.AuthSession
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
+import com.newflex.app.data.ReleaseNotifications
 import com.newflex.app.data.SupabaseAuth
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.AccountScreen
@@ -63,6 +75,7 @@ import com.newflex.app.ui.DetailScreen
 import com.newflex.app.ui.HomeScreen
 import com.newflex.app.ui.ImageViewerScreen
 import com.newflex.app.ui.InAppBrowserScreen
+import com.newflex.app.ui.NotificationsScreen
 import com.newflex.app.ui.PersonScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
@@ -109,10 +122,36 @@ class MainActivity : ComponentActivity() {
         MobileAds.initialize(this)
         AdsManager.loadInterstitial(this)
         AdsManager.loadRewarded(this)
+        // Daily ~9 AM release alerts (only notifies when the user enabled
+        // them in My Account) and the in-app update download receiver.
+        ReleaseNotifications.schedule(this)
+        AppUpdater.registerDownloadReceiver(this)
+        AppUpdater.resumePendingInstall(this)
         setContent {
             NewFlexTheme {
                 val context = LocalContext.current
+                val activity = context as ComponentActivity
                 var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
+                var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
+                var updateBlocked by remember { mutableStateOf(false) }
+
+                // In-app update check, at most once a day.
+                LaunchedEffect(Unit) {
+                    if (AppUpdater.isCheckDue(context)) {
+                        val info = withContext(Dispatchers.IO) { AppUpdater.checkForUpdate() }
+                        AppUpdater.markChecked(context)
+                        if (info != null) updateInfo = info
+                    }
+                }
+
+                val handleUpdateClick: () -> Unit = {
+                    val info = updateInfo
+                    if (info != null && !AppUpdater.startDownload(activity, info)) {
+                        // "Install unknown apps" is not allowed yet — the
+                        // settings page was opened; the banner explains it.
+                        updateBlocked = true
+                    }
+                }
 
                 // Restore the saved session: the token is validated against
                 // Supabase, so a logged-in user stays logged in. With no
@@ -162,6 +201,9 @@ class MainActivity : ComponentActivity() {
                             authState = authState,
                             onAuthSuccess = handleAuthSuccess,
                             onProfileUpdated = handleProfileUpdated,
+                            updateInfo = updateInfo,
+                            updateBlocked = updateBlocked,
+                            onUpdateClick = handleUpdateClick,
                             onLogout = {
                                 AuthSession.clear(context)
                                 authState = AuthState.Guest
@@ -183,6 +225,9 @@ private fun MainNav(
     authState: AuthState,
     onAuthSuccess: (FlexUser, String, String) -> Unit,
     onProfileUpdated: (FlexUser) -> Unit,
+    updateInfo: AppUpdateInfo?,
+    updateBlocked: Boolean,
+    onUpdateClick: () -> Unit,
     onLogout: () -> Unit
 ) {
     val activity = LocalContext.current as ComponentActivity
@@ -191,6 +236,8 @@ private fun MainNav(
     val currentRoute = backStackEntry?.destination?.route ?: "home"
     val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
     val showTopBar = TOP_BAR_ROUTES.any { it == currentRoute }
+    val todayCount by viewModel.todayCount.collectAsState()
+    val loggedInUser = (authState as? AuthState.LoggedIn)?.user
 
     // Interstitial before opening a detail; rewarded before the main trailer.
     // If no ad is ready yet, the action happens immediately.
@@ -248,6 +295,30 @@ private fun MainNav(
                                 tint = NewFlexWhite
                             )
                         }
+                        // Bell: today's releases, with a count badge.
+                        IconButton(onClick = { navController.navigate("notifications") }) {
+                            if (todayCount > 0) {
+                                BadgedBox(
+                                    badge = {
+                                        Badge {
+                                            Text(text = todayCount.coerceAtMost(99).toString())
+                                        }
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Notifications,
+                                        contentDescription = "Notifications",
+                                        tint = NewFlexWhite
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Notifications,
+                                    contentDescription = "Notifications",
+                                    tint = NewFlexWhite
+                                )
+                            }
+                        }
                         IconButton(onClick = {
                             if (loggedIn) {
                                 navController.navigate("account")
@@ -255,11 +326,24 @@ private fun MainNav(
                                 navController.navigate("auth")
                             }
                         }) {
-                            Icon(
-                                imageVector = Icons.Filled.AccountCircle,
-                                contentDescription = "Account",
-                                tint = NewFlexWhite
-                            )
+                            // Show the user's profile photo when logged in
+                            // and one is set; otherwise the account icon.
+                            if (loggedIn && !loggedInUser?.avatarUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = loggedInUser?.avatarUrl,
+                                    contentDescription = "Account",
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape),
+                                    contentScale = ContentScale.Crop
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = "Account",
+                                    tint = NewFlexWhite
+                                )
+                            }
                         }
                     }
                 )
@@ -324,7 +408,11 @@ private fun MainNav(
                         accessToken = state.accessToken,
                         onBack = { navController.popBackStack() },
                         onLogout = onLogout,
-                        onProfileUpdated = onProfileUpdated
+                        onProfileUpdated = onProfileUpdated,
+                        onOpenLink = openVideoInApp,
+                        updateInfo = updateInfo,
+                        updateBlocked = updateBlocked,
+                        onUpdateClick = onUpdateClick
                     )
                 } else {
                     AuthScreen(
@@ -337,6 +425,14 @@ private fun MainNav(
                     )
                 }
             }
+            composable("notifications") {
+                NotificationsScreen(
+                    viewModel = viewModel,
+                    onItemClick = openDetail,
+                    onOpenLink = openVideoInApp,
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable("home") {
                 HomeScreen(
                     viewModel = viewModel,
@@ -346,7 +442,10 @@ private fun MainNav(
                     onMoviesTab = { navController.navigate("movies") },
                     onTvTab = { navController.navigate("tv") },
                     onMusicTab = { navController.navigate("music") },
-                    onPersonClick = openPerson
+                    onPersonClick = openPerson,
+                    updateInfo = updateInfo,
+                    updateBlocked = updateBlocked,
+                    onUpdateClick = onUpdateClick
                 )
             }
             composable("movies") {

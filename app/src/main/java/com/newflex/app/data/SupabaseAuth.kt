@@ -22,7 +22,21 @@ import java.util.concurrent.TimeUnit
  * password, then log in with it. A Change Password option is also on the
  * Account screen for logged-in users.
  */
-data class FlexUser(val email: String, val country: String, val name: String = "")
+/**
+ * A New Flex user. Profile fields live in Supabase user_metadata
+ * (name, country, avatar_url, youtube_url, facebook_url, instagram_url).
+ * Email is the account identity and cannot be changed from the app.
+ */
+data class FlexUser(
+    val email: String,
+    val country: String,
+    val name: String = "",
+    val id: String = "",
+    val avatarUrl: String = "",
+    val youtubeUrl: String = "",
+    val facebookUrl: String = "",
+    val instagramUrl: String = ""
+)
 
 sealed class AuthResult {
     data class Success(val user: FlexUser, val accessToken: String, val refreshToken: String) : AuthResult()
@@ -62,10 +76,19 @@ object SupabaseAuth {
             val userObj = root["user"]?.jsonObject ?: root
             val email = userObj["email"]?.jsonPrimitive?.content ?: ""
             if (email.isBlank()) return null
+            val id = userObj["id"]?.jsonPrimitive?.content ?: ""
             val meta = userObj["user_metadata"]?.jsonObject
             val country = meta?.get("country")?.jsonPrimitive?.content ?: ""
             val name = meta?.get("name")?.jsonPrimitive?.content ?: ""
-            FlexUser(email = email, country = country, name = name)
+            val avatarUrl = meta?.get("avatar_url")?.jsonPrimitive?.content ?: ""
+            val youtubeUrl = meta?.get("youtube_url")?.jsonPrimitive?.content ?: ""
+            val facebookUrl = meta?.get("facebook_url")?.jsonPrimitive?.content ?: ""
+            val instagramUrl = meta?.get("instagram_url")?.jsonPrimitive?.content ?: ""
+            FlexUser(
+                email = email, country = country, name = name, id = id,
+                avatarUrl = avatarUrl, youtubeUrl = youtubeUrl,
+                facebookUrl = facebookUrl, instagramUrl = instagramUrl
+            )
         } catch (_: Exception) {
             null
         }
@@ -176,13 +199,21 @@ object SupabaseAuth {
     }
 
     /**
-     * Updates the logged-in user's profile (name and country, stored in
-     * Supabase user_metadata). Returns null on success, or an error message.
+     * Updates the logged-in user's profile (name, country, avatar URL and
+     * social links, stored in Supabase user_metadata). Fields default to ""
+     * (cleared) when not supplied. Returns null on success, or an error message.
      */
-    fun updateProfile(accessToken: String, name: String, country: String): String? {
-        val cleanName = name.trim().replace("\"", "").replace("\\", "")
-        val cleanCountry = country.replace("\"", "").replace("\\", "")
-        val payload = """{"data":{"name":"$cleanName","country":"$cleanCountry"}}"""
+    fun updateProfile(
+        accessToken: String,
+        name: String,
+        country: String,
+        avatarUrl: String = "",
+        youtubeUrl: String = "",
+        facebookUrl: String = "",
+        instagramUrl: String = ""
+    ): String? {
+        val clean: (String) -> String = { it.trim().replace("\"", "").replace("\\", "") }
+        val payload = "{\"data\":{\"name\":\"" + clean(name) + "\",\"country\":\"" + clean(country) + "\",\"avatar_url\":\"" + clean(avatarUrl) + "\",\"youtube_url\":\"" + clean(youtubeUrl) + "\",\"facebook_url\":\"" + clean(facebookUrl) + "\",\"instagram_url\":\"" + clean(instagramUrl) + "\"}}"
         val request = userRequest(accessToken, "/auth/v1/user")
             .put(payload.toRequestBody(jsonMedia))
             .build()
@@ -197,6 +228,33 @@ object SupabaseAuth {
             }
         } catch (e: Exception) {
             "Network error: ${e.message ?: "could not reach the server"}. Please check your connection."
+        }
+    }
+
+    /**
+     * Uploads a JPEG avatar to Supabase Storage bucket "avatars" (public).
+     * The file path is "<user id or sanitised email>/avatar-<epoch>.jpg".
+     * Returns the public URL on success, or null on failure. The bucket must
+     * exist in the Supabase dashboard with a policy that lets a logged-in
+     * user upload their own files.
+     */
+    fun uploadAvatar(accessToken: String, userId: String, email: String, bytes: ByteArray): String? {
+        val safeId = userId.ifBlank { email }.replace(Regex("[^A-Za-z0-9_@.-]"), "_")
+        val path = "$safeId/avatar-${System.currentTimeMillis()}.jpg"
+        val request = Request.Builder()
+            .url("$SUPABASE_URL/storage/v1/object/avatars/$path")
+            .addHeader("apikey", SUPABASE_ANON_KEY)
+            .addHeader("Authorization", "Bearer $accessToken")
+            .addHeader("Content-Type", "image/jpeg")
+            .post(bytes.toRequestBody("image/jpeg".toMediaType()))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) null
+                else "$SUPABASE_URL/storage/v1/object/public/avatars/$path"
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -244,6 +302,10 @@ object AuthSession {
     private const val KEY_EMAIL = "email"
     private const val KEY_COUNTRY = "country"
     private const val KEY_NAME = "name"
+    private const val KEY_AVATAR = "avatar_url"
+    private const val KEY_YOUTUBE = "youtube_url"
+    private const val KEY_FACEBOOK = "facebook_url"
+    private const val KEY_INSTAGRAM = "instagram_url"
 
     data class SavedSession(
         val accessToken: String,
@@ -259,15 +321,23 @@ object AuthSession {
             .putString(KEY_EMAIL, user.email)
             .putString(KEY_COUNTRY, user.country)
             .putString(KEY_NAME, user.name)
+            .putString(KEY_AVATAR, user.avatarUrl)
+            .putString(KEY_YOUTUBE, user.youtubeUrl)
+            .putString(KEY_FACEBOOK, user.facebookUrl)
+            .putString(KEY_INSTAGRAM, user.instagramUrl)
             .apply()
     }
 
-    /** Updates only the stored profile fields (name/country), keeping tokens. */
+    /** Updates only the stored profile fields (name/country/avatar/links), keeping tokens. */
     fun updateUser(context: Context, user: FlexUser) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_EMAIL, user.email)
             .putString(KEY_COUNTRY, user.country)
             .putString(KEY_NAME, user.name)
+            .putString(KEY_AVATAR, user.avatarUrl)
+            .putString(KEY_YOUTUBE, user.youtubeUrl)
+            .putString(KEY_FACEBOOK, user.facebookUrl)
+            .putString(KEY_INSTAGRAM, user.instagramUrl)
             .apply()
     }
 

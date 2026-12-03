@@ -12,6 +12,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -25,10 +29,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
+import com.newflex.app.data.AppUpdateInfo
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
+import com.newflex.app.ui.theme.NewFlexNavyLight
+import com.newflex.app.ui.theme.NewFlexRed
+import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
 
 @Composable
@@ -40,7 +48,10 @@ fun HomeScreen(
     onMoviesTab: () -> Unit,
     onTvTab: () -> Unit,
     onMusicTab: () -> Unit,
-    onPersonClick: (Int) -> Unit
+    onPersonClick: (Int) -> Unit,
+    updateInfo: AppUpdateInfo? = null,
+    updateBlocked: Boolean = false,
+    onUpdateClick: () -> Unit = {}
 ) {
     val loading by viewModel.homeLoading.collectAsState()
     val trendingMovies by viewModel.trendingMovies.collectAsState()
@@ -55,6 +66,50 @@ fun HomeScreen(
     val tmdbConfigured = viewModel.tmdbConfigured
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
+        if (updateInfo != null) {
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text(
+                            text = "New version ${updateInfo.version} available",
+                            color = NewFlexWhite,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Tap Update to download and install it — no need to uninstall first.",
+                            color = NewFlexMuted,
+                            fontSize = 13.sp
+                        )
+                        if (updateBlocked) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Allow \"Install unknown apps\" for New Flex in system settings, then tap Update again.",
+                                color = NewFlexRed,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = onUpdateClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+                        ) {
+                            Text(
+                                text = "Update to ${updateInfo.version}",
+                                color = NewFlexWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item {
             Row(
                 modifier = Modifier

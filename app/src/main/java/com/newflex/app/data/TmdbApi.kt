@@ -58,6 +58,22 @@ object TmdbApi {
         }
     }
 
+    /** Today's date as yyyy-MM-dd in the device's local time zone. */
+    fun todayIso(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+    /** Movies whose release date is today (TMDB discover). */
+    fun moviesReleasedToday(): List<TmdbTitle> {
+        val today = todayIso()
+        return titles(
+            "/discover/movie",
+            "primary_release_date.gte" to today,
+            "primary_release_date.lte" to today,
+            "sort_by" to "popularity.desc",
+            "include_adult" to "false"
+        )
+    }
+
     // New releases & discovery — these refresh from TMDB on every load, so a
     // film released in 2028 appears automatically once TMDB lists it.
     fun trendingMovies(): List<TmdbTitle> = titles("/trending/movie/week")

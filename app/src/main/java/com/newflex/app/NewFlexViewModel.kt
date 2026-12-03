@@ -111,6 +111,19 @@ class NewFlexViewModel : ViewModel() {
     private val _topPeople = MutableStateFlow<List<TmdbPerson>>(emptyList())
     val topPeople: StateFlow<List<TmdbPerson>> = _topPeople.asStateFlow()
 
+    // ---- Today's releases (notifications bell + Notifications screen) ----
+    private val _todayMovies = MutableStateFlow<List<ReleaseItem>>(emptyList())
+    val todayMovies: StateFlow<List<ReleaseItem>> = _todayMovies.asStateFlow()
+    private val _todayTv = MutableStateFlow<List<ReleaseItem>>(emptyList())
+    val todayTv: StateFlow<List<ReleaseItem>> = _todayTv.asStateFlow()
+    /** New albums whose Apple Music release date is today (RSS has real dates). */
+    private val _todayMusic = MutableStateFlow<List<ReleaseItem>>(emptyList())
+    val todayMusic: StateFlow<List<ReleaseItem>> = _todayMusic.asStateFlow()
+    private val _todayCount = MutableStateFlow(0)
+    val todayCount: StateFlow<Int> = _todayCount.asStateFlow()
+    private val _todayLoading = MutableStateFlow(false)
+    val todayLoading: StateFlow<Boolean> = _todayLoading.asStateFlow()
+
     // ---- Movies tab: 10 sections ----
     private val _popularMovies = MutableStateFlow<List<ReleaseItem>>(emptyList())
     val popularMovies: StateFlow<List<ReleaseItem>> = _popularMovies.asStateFlow()
@@ -228,6 +241,31 @@ class NewFlexViewModel : ViewModel() {
                 _homeError.value = "TMDB_API_KEY_MISSING"
             }
             _homeLoading.value = false
+            loadTodayReleases()
+        }
+    }
+
+    /**
+     * Fetches what released today: movies (TMDB discover by release date),
+     * TV shows airing today, and new albums whose Apple Music release date
+     * is today. Runs once per home load — no polling.
+     */
+    fun loadTodayReleases() {
+        viewModelScope.launch {
+            _todayLoading.value = true
+            val today = TmdbApi.todayIso()
+            val (movies, tv, music) = withContext(Dispatchers.IO) {
+                Triple(
+                    TmdbApi.moviesReleasedToday().map { it.toReleaseItem(ReleaseKind.MOVIE) },
+                    TmdbApi.airingTodayTv().map { it.toReleaseItem(ReleaseKind.TV) },
+                    ItunesApi.newReleaseAlbums().filter { it.releaseDate == today }
+                )
+            }
+            _todayMovies.value = movies
+            _todayTv.value = tv
+            _todayMusic.value = music
+            _todayCount.value = movies.size + tv.size + music.size
+            _todayLoading.value = false
         }
     }
 

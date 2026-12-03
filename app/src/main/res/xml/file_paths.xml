@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FileProvider paths for in-app updates: the downloaded APK lives in the
+     public Downloads folder, and the system installer reads it through this
+     provider (com.newflex.app.fileprovider). -->
+<paths>
+    <external-path name="downloads" path="Download/" />
+</paths>
