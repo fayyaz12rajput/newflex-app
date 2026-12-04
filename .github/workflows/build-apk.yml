@@ -35,7 +35,7 @@ jobs:
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
 
       - name: Build release APK
-        run: gradle assembleRelease -PTMDB_API_KEY=${{ secrets.TMDB_API_KEY }} -PRELEASE_STORE_FILE=${{ github.workspace }}/release.keystore -PRELEASE_STORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }} -PRELEASE_KEY_ALIAS=${{ secrets.KEY_ALIAS }} -PRELEASE_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}
+        run: gradle assembleRelease -PTMDB_API_KEY=${{secrets.TMDB_API_KEY}} -PRELEASE_STORE_FILE=${{github.workspace}}/release.keystore -PRELEASE_STORE_PASSWORD=${{secrets.KEYSTORE_PASSWORD}} -PRELEASE_KEY_ALIAS=${{secrets.KEY_ALIAS}} -PRELEASE_KEY_PASSWORD=${{secrets.KEY_PASSWORD}}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -44,16 +44,16 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publish APK as GitHub Release v1.2
+      - name: Publish APK as GitHub Release v1.3
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.2
-          name: New Flex v1.2
+          tag_name: v1.3
+          name: New Flex v1.3
           body: |
-            New Flex v1.2 — guest mode (no login needed), editable profile with photo and social links, release-day notifications, and in-app updates. Signed release build: installs over previous versions, no uninstall needed.
+            New Flex v1.3 — guest mode (no login needed), editable profile with photo and social links, release-day notifications, and in-app updates. Signed release build: installs over previous versions, no uninstall needed.
 
             Install the APK below on your Android phone.
           files: app/build/outputs/apk/release/app-release.apk
           fail_on_unmatched_files: true
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
