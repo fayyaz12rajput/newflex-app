@@ -105,7 +105,7 @@ private data class BottomTab(
 private val BOTTOM_TABS = listOf(
     BottomTab("home", "Home", Icons.Filled.Home),
     BottomTab("movies", "Movies", Icons.Filled.Movie),
-    BottomTab("tv", "TV Shows", Icons.Filled.Tv),
+    BottomTab("tv", "TV", Icons.Filled.Tv),
     BottomTab("music", "Music", Icons.Filled.MusicNote),
     BottomTab("search", "Search", Icons.Filled.Search)
 )
