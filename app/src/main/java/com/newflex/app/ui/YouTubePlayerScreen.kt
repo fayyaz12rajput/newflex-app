@@ -93,13 +93,17 @@ private class PlayerStateBridge(private val onState: (Int) -> Unit) {
  *
  * Layout follows YouTube's own watch page: the video plays on top
  * (embedded IFrame player, rel=0, modestbranding=1, playsinline=1,
- * iv_load_policy=3 — no related videos from other channels, no
- * annotations), and the video's title, channel and views/date show
- * directly below it. Nothing else: no comments, no related-videos
- * list, no "Playing inside New Flex" / "Video streams from YouTube"
- * text, no link out to YouTube. The uploader/channel name may still
- * appear in the player's own overlay while paused; that is YouTube's
- * UI and cannot be removed.
+ * iv_load_policy=3), and the video's title, channel and views/date
+ * show directly below it. Safety: rel=0 means related videos can only
+ * come from the SAME channel — never another channel — and the video
+ * is stopped the moment it ends, so the related-videos end screen
+ * never appears at all; the navigation guard also blocks any tap that
+ * would open a YouTube page (logo, title, "Watch on YouTube"). No
+ * outside video ever appears. Nothing else: no comments, no
+ * related-videos list, no "Playing inside New Flex" / "Video streams
+ * from YouTube" text, no link out to YouTube. The uploader/channel
+ * name may still appear in the player's own overlay while paused;
+ * that is YouTube's UI and cannot be removed.
  *
  * Playback needs no API key and is never gated on a metadata call:
  * the IFrame player loads straight from [videoKey]. The title/channel/
@@ -446,6 +450,11 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
  * gesture, so it plays with sound), and its own controls handle
  * play/pause/seek/fullscreen while it is showing. Stopping is the
  * WebView being destroyed when the player leaves composition.
+ * Safety: rel=0 (related videos only from the same channel, never
+ * another channel), modestbranding=1, playsinline=1, iv_load_policy=3
+ * (no annotations); and the moment the video ends (state 0) it is
+ * stopped, so the related-videos end screen never appears — no outside
+ * video is ever shown or suggested.
  * The Data API is NOT used here — it only returns metadata, never a
  * video stream.
  */
@@ -463,7 +472,10 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "    videoId: '$safeKey'," +
         "    playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3 }," +
         "    events: { onReady: function(event) { event.target.playVideo(); }," +
-        "      onStateChange: function(event) { if (window.NewFlexPlayer) { window.NewFlexPlayer.onPlayerStateChange(event.data); } } }" +
+        "      onStateChange: function(event) {" +
+        "        if (window.NewFlexPlayer) { window.NewFlexPlayer.onPlayerStateChange(event.data); }" +
+        "        if (event.data === 0) { event.target.stopVideo(); }" +
+        "      } }" +
         "  });" +
         "}" +
         "</script>" +
