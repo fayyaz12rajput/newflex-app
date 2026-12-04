@@ -322,9 +322,18 @@ fun InlineYouTubePlayer(
                                     // YouTube's consent interstitial loads
                                     // on the main frame in some regions —
                                     // blocking it stalls the embed.
+                                    // Patch 13: the base URL itself
+                                    // (loadDataWithBaseURL base) must also
+                                    // be allowed — it is not an embed URL,
+                                    // so the old allowlist could block the
+                                    // initial load before any video loads.
                                     return !(url.startsWith("https://www.youtube.com/embed/") ||
                                         url.startsWith("https://www.youtube-nocookie.com/embed/") ||
                                         url.startsWith("https://consent.youtube.com/") ||
+                                        url == "https://www.youtube.com" ||
+                                        url == "https://www.youtube.com/" ||
+                                        url == "https://www.youtube-nocookie.com" ||
+                                        url == "https://www.youtube-nocookie.com/" ||
                                         url == "about:blank" ||
                                         url.startsWith("data:"))
                                 }
@@ -559,9 +568,11 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
 }
 
 /**
- * IFrame Player API page: (1) a container div in the layout holds the
- * player, inline, in place, same size as the video card; (2) the IFrame
- * API is loaded and a YT.Player is created with the videoId; (3) on
+ * IFrame Player API page: (1) a real <iframe> with the embed URL is
+ * the player, inline, in place, same size as the video card — so the
+ * video plays even if the JS API handshake silently fails (patch 13);
+ * (2) the IFrame API is loaded, with its callback defined first, and
+ * a YT.Player attaches to that iframe with the videoId; (3) on
  * ready the player is explicitly given its video (loadVideoById — the
  * videoId in the constructor alone is not trusted) and starts itself
  * (playVideo — the tap was the user gesture, so it plays with sound),
@@ -580,9 +591,12 @@ private fun youtubeEmbedHtml(videoKey: String): String {
     val safeKey = videoKey.trim().replace("[^A-Za-z0-9_-]".toRegex(), "")
     return "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
         "<style>html,body{margin:0;padding:0;background:#000;height:100%;}" +
-        "#player{width:100%;height:100%;}</style></head><body>" +
-        "<div id=\"player\"></div>" +
-        "<script src=\"https://www.youtube.com/iframe_api\"></script>" +
+        "#player{width:100%;height:100%;border:0;}</style></head><body>" +
+        // Patch 13: the player is a REAL iframe carrying the embed URL,
+        // not an empty div that only the JS API can fill. If the JS API
+        // handshake silently fails, the iframe still plays the video on
+        // its own; if it loads, YT.Player attaches to this iframe.
+        "<iframe id=\"player\" src=\"https://www.youtube.com/embed/$safeKey?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3&enablejsapi=1\" frameborder=\"0\" allow=\"autoplay; encrypted-media; picture-in-picture\" allowfullscreen></iframe>" +
         "<script>" +
         "var player;" +
         "var videoLoaded = false;" +
@@ -592,8 +606,15 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         // initial video never sticks, and then it sits black with no
         // video at all. A cued player is started the same way, and an
         // unstarted player gets its video re-issued once.
-        "function onYouTubeIframeAPIReady() {" +
+        // Patch 13: the player is built by createPlayer(), and the
+        // IFrame API callback is defined BEFORE the iframe_api script
+        // is loaded (script tag at the end of the page), so a fast API
+        // load can never fire before the callback exists. If the API
+        // arrived but the player was never created (missed callback),
+        // createPlayerIfReady() builds it on demand.
+        "function createPlayer() {" +
         "  if (player) return;" +
+        "  if (!window.YT || !window.YT.Player) return;" +
         "  player = new YT.Player('player', {" +
         "    videoId: '$safeKey'," +
         "    playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3 }," +
@@ -614,6 +635,8 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "      } }" +
         "  });" +
         "}" +
+        "function createPlayerIfReady() { createPlayer(); }" +
+        "function onYouTubeIframeAPIReady() { createPlayer(); }" +
         // If the IFrame API script itself never arrives, re-request
         // it once, then tell the app so it can show Retry instead of
         // a black box that never recovers.
@@ -623,12 +646,26 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "    s.src = 'https://www.youtube.com/iframe_api';" +
         "    document.head.appendChild(s);" +
         "    setTimeout(function() {" +
-        "      if ((!window.YT || !window.YT.Player) && window.NewFlexPlayer) {" +
-        "        window.NewFlexPlayer.onApiTimeout();" +
+        "      if (!window.YT || !window.YT.Player) {" +
+        "        if (window.NewFlexPlayer) { window.NewFlexPlayer.onApiTimeout(); }" +
+        "      } else {" +
+        // Patch 13: the API arrived on the re-request but the player
+        // still was not created — build it now instead of failing.
+        "        createPlayerIfReady();" +
         "      }" +
         "    }, 12000);" +
+        "  } else {" +
+        // Patch 13: the API is here but no player exists (the callback
+        // was missed) — create the player now. The old watchdog did
+        // nothing in this case, which is exactly how every video
+        // silently failed with a generic error.
+        "    createPlayerIfReady();" +
         "  }" +
         "}, 12000);" +
         "</script>" +
+        // The IFrame API script loads AFTER the callback above is
+        // defined, so it can never fire before onYouTubeIframeAPIReady
+        // exists.
+        "<script src=\"https://www.youtube.com/iframe_api\"></script>" +
         "</body></html>"
 }
