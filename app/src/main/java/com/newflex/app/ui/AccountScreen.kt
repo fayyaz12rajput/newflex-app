@@ -1,11 +1,13 @@
 package com.newflex.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,11 +20,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,7 +46,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,15 +63,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.BuildConfig
 import com.newflex.app.data.AppUpdateInfo
 import com.newflex.app.data.FlexUser
+import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
+import com.newflex.app.data.ReviewDisplayItem
+import com.newflex.app.data.ReviewResult
+import com.newflex.app.data.ReviewsApi
 import com.newflex.app.data.SupabaseAuth
+import com.newflex.app.data.TmdbApi
 import com.newflex.app.ui.theme.NewFlexCyan
+import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
 import com.newflex.app.ui.theme.NewFlexRed
@@ -74,10 +89,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * My Account — shows the logged-in user's profile (photo, email, name,
- * country, social links), lets them edit their profile, switch release
- * notifications on/off, check for app updates, change their password,
- * and log out.
+ * My Account — the user's public profile (photo, name, country, phone,
+ * email, bio, social links and their reviews) as a VIEW, with an Edit
+ * button that switches to edit mode. Also: release notifications, app
+ * update, change password, privacy settings (ad consent), account
+ * deletion, and log out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,25 +106,72 @@ fun AccountScreen(
     onOpenLink: (String) -> Unit,
     updateInfo: AppUpdateInfo? = null,
     updateBlocked: Boolean = false,
-    onUpdateClick: () -> Unit = {}
+    onUpdateClick: () -> Unit = {},
+    onAccountDeleted: () -> Unit = {},
+    onReviewClick: (ReleaseKind, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
-    var name by remember { mutableStateOf(user.name) }
-    var country by remember { mutableStateOf(user.country) }
+    val activity = context as? Activity
+    // Edit fields are re-initialised whenever the saved user changes.
+    var editing by remember { mutableStateOf(false) }
+    var name by remember(user) { mutableStateOf(user.name) }
+    var country by remember(user) { mutableStateOf(user.country) }
     var countryExpanded by remember { mutableStateOf(false) }
-    var avatarUrl by remember { mutableStateOf(user.avatarUrl) }
+    var avatarUrl by remember(user) { mutableStateOf(user.avatarUrl) }
     var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
     var uploadingAvatar by remember { mutableStateOf(false) }
-    var youtube by remember { mutableStateOf(user.youtubeUrl) }
-    var facebook by remember { mutableStateOf(user.facebookUrl) }
-    var instagram by remember { mutableStateOf(user.instagramUrl) }
+    var youtube by remember(user) { mutableStateOf(user.youtubeUrl) }
+    var facebook by remember(user) { mutableStateOf(user.facebookUrl) }
+    var instagram by remember(user) { mutableStateOf(user.instagramUrl) }
+    var phone by remember(user) { mutableStateOf(user.phone) }
+    var bio by remember(user) { mutableStateOf(user.bio) }
     var notificationsOn by remember { mutableStateOf(ReleaseNotifications.isEnabled(context)) }
     var newPassword by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var info by remember { mutableStateOf<String?>(null) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    // The user's reviews (shown on the profile view). Loads once when the
+    // screen opens; when reviews are unavailable the section stays hidden.
+    var myReviews by remember { mutableStateOf<List<ReviewDisplayItem>>(emptyList()) }
+    var reviewsLoading by remember { mutableStateOf(false) }
+    var reviewsAvailable by remember { mutableStateOf(false) }
+    LaunchedEffect(user.id, accessToken) {
+        reviewsLoading = true
+        val result = withContext(Dispatchers.IO) {
+            ReviewsApi.getMyReviews(accessToken, user.id)
+        }
+        when (result) {
+            is ReviewResult.Ok -> {
+                val items = withContext(Dispatchers.IO) {
+                    result.value.map { review ->
+                        val detail = try {
+                            if (review.mediaType == "tv") TmdbApi.tvDetail(review.tmdbId)
+                            else TmdbApi.movieDetail(review.tmdbId)
+                        } catch (_: Exception) {
+                            null
+                        }
+                        ReviewDisplayItem(
+                            review = review,
+                            title = detail?.displayTitle ?: "Title #${review.tmdbId}",
+                            posterUrl = detail?.posterUrl()
+                        )
+                    }
+                }
+                myReviews = items
+                reviewsAvailable = true
+            }
+            else -> {
+                // Auth expired or reviews not set up — hide the section.
+                reviewsAvailable = false
+            }
+        }
+        reviewsLoading = false
+    }
 
     // Pick a photo from the gallery; it shows immediately and uploads
     // to Supabase Storage in the background.
@@ -214,7 +277,9 @@ fun AccountScreen(
                     avatarUrl = avatarUrl,
                     youtubeUrl = youtube,
                     facebookUrl = facebook,
-                    instagramUrl = instagram
+                    instagramUrl = instagram,
+                    phone = phone,
+                    bio = bio
                 )
             }
             busy = false
@@ -224,9 +289,11 @@ fun AccountScreen(
                 val updated = user.copy(
                     name = name.trim(), country = country, avatarUrl = avatarUrl,
                     youtubeUrl = youtube.trim(), facebookUrl = facebook.trim(),
-                    instagramUrl = instagram.trim()
+                    instagramUrl = instagram.trim(),
+                    phone = phone.trim(), bio = bio.trim()
                 )
                 onProfileUpdated(updated)
+                editing = false
                 info = "Your profile has been updated."
             }
         }
@@ -259,6 +326,67 @@ fun AccountScreen(
         }
     }
 
+    fun doDeleteAccount() {
+        error = null
+        deleting = true
+        scope.launch {
+            // Best effort: remove the user's reviews first, then the account.
+            withContext(Dispatchers.IO) {
+                ReviewsApi.deleteMyReviews(accessToken, user.id)
+            }
+            val deleteError = withContext(Dispatchers.IO) {
+                SupabaseAuth.deleteAccount(accessToken)
+            }
+            deleting = false
+            showDeleteDialog = false
+            if (deleteError != null) {
+                error = deleteError
+            } else {
+                onAccountDeleted()
+            }
+        }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!deleting) showDeleteDialog = false },
+            title = {
+                Text(
+                    text = "Delete your account?",
+                    color = NewFlexWhite,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "This permanently deletes your account, profile and reviews, and signs you out. This cannot be undone.",
+                    color = NewFlexMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { doDeleteAccount() },
+                    enabled = !deleting,
+                    colors = ButtonDefaults.buttonColors(containerColor = NewFlexRed)
+                ) {
+                    Text(
+                        text = if (deleting) "Deleting…" else "Delete",
+                        color = NewFlexWhite,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteDialog = false },
+                    enabled = !deleting
+                ) {
+                    Text(text = "Cancel", color = NewFlexCyan)
+                }
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -279,9 +407,16 @@ fun AccountScreen(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
             )
+            if (!editing) {
+                Spacer(modifier = Modifier.weight(1f))
+                OutlinedButton(onClick = { editing = true }) {
+                    Text(text = "Edit", color = NewFlexCyan, fontWeight = FontWeight.Bold)
+                }
+            }
         }
         Spacer(modifier = Modifier.height(12.dp))
 
+        // ---- Public profile (view) ----
         Card(
             modifier = Modifier.fillMaxWidth(),
             colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
@@ -330,7 +465,14 @@ fun AccountScreen(
                             color = NewFlexMuted,
                             fontSize = 13.sp
                         )
+                        if (user.phone.isNotBlank()) {
+                            Text(text = user.phone, color = NewFlexMuted, fontSize = 13.sp)
+                        }
                     }
+                }
+                if (user.bio.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(text = user.bio, color = NewFlexWhite, fontSize = 14.sp)
                 }
                 if (user.youtubeUrl.isNotBlank() || user.facebookUrl.isNotBlank() ||
                     user.instagramUrl.isNotBlank()
@@ -376,168 +518,303 @@ fun AccountScreen(
         }
         Spacer(modifier = Modifier.height(24.dp))
 
-        Text(
-            text = "Edit Profile",
-            color = NewFlexWhite,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Change your photo, name, country or social links any time.",
-            color = NewFlexMuted,
-            fontSize = 13.sp
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val avatarModel: Any? = pickedAvatarUri ?: avatarUrl.ifBlank { null }
-            if (avatarModel != null) {
-                AsyncImage(
-                    model = avatarModel,
-                    contentDescription = "Profile photo",
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(64.dp)
-                        .clip(CircleShape)
-                        .background(NewFlexViolet),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CameraAlt,
-                        contentDescription = null,
-                        tint = NewFlexWhite
+        // ---- Edit mode (only after tapping Edit) ----
+        if (editing) {
+            Text(
+                text = "Edit Profile",
+                color = NewFlexWhite,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Change your photo, name, country, phone, bio or social links.",
+                color = NewFlexMuted,
+                fontSize = 13.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val avatarModel: Any? = pickedAvatarUri ?: avatarUrl.ifBlank { null }
+                if (avatarModel != null) {
+                    AsyncImage(
+                        model = avatarModel,
+                        contentDescription = "Profile photo",
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape),
+                        contentScale = ContentScale.Crop
                     )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(NewFlexViolet),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CameraAlt,
+                            contentDescription = null,
+                            tint = NewFlexWhite
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    OutlinedButton(
+                        onClick = { avatarPicker.launch("image/*") },
+                        enabled = !uploadingAvatar
+                    ) {
+                        Text(
+                            text = if (avatarUrl.isBlank() && pickedAvatarUri == null) "Add Photo"
+                            else "Change Photo",
+                            color = NewFlexCyan
+                        )
+                    }
+                    if (uploadingAvatar) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(text = "Uploading photo…", color = NewFlexMuted, fontSize = 12.sp)
+                    }
                 }
             }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                OutlinedButton(
-                    onClick = { avatarPicker.launch("image/*") },
-                    enabled = !uploadingAvatar
-                ) {
-                    Text(
-                        text = if (avatarUrl.isBlank() && pickedAvatarUri == null) "Add Photo"
-                        else "Change Photo",
-                        color = NewFlexCyan
-                    )
-                }
-                if (uploadingAvatar) {
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = "Uploading photo…", color = NewFlexMuted, fontSize = 12.sp)
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it; error = null; info = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(text = "Your name") },
-            singleLine = true,
-            colors = fieldColors
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        ExposedDropdownMenuBox(
-            expanded = countryExpanded,
-            onExpandedChange = { countryExpanded = it }
-        ) {
+            Spacer(modifier = Modifier.height(12.dp))
             OutlinedTextField(
-                value = country,
-                onValueChange = {},
-                modifier = Modifier
-                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    .fillMaxWidth(),
-                readOnly = true,
-                label = { Text(text = "Country") },
-                trailingIcon = {
-                    ExposedDropdownMenuDefaults.TrailingIcon(expanded = countryExpanded)
-                },
+                value = name,
+                onValueChange = { name = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Your name") },
+                singleLine = true,
                 colors = fieldColors
             )
-            ExposedDropdownMenu(
+            Spacer(modifier = Modifier.height(12.dp))
+            ExposedDropdownMenuBox(
                 expanded = countryExpanded,
-                onDismissRequest = { countryExpanded = false }
+                onExpandedChange = { countryExpanded = it }
             ) {
-                COUNTRIES.forEach { item ->
-                    DropdownMenuItem(
-                        text = { Text(text = item, color = NewFlexWhite) },
-                        onClick = {
-                            country = item
-                            countryExpanded = false
-                            error = null
-                        }
-                    )
+                OutlinedTextField(
+                    value = country,
+                    onValueChange = {},
+                    modifier = Modifier
+                        .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                        .fillMaxWidth(),
+                    readOnly = true,
+                    label = { Text(text = "Country") },
+                    trailingIcon = {
+                        ExposedDropdownMenuDefaults.TrailingIcon(expanded = countryExpanded)
+                    },
+                    colors = fieldColors
+                )
+                ExposedDropdownMenu(
+                    expanded = countryExpanded,
+                    onDismissRequest = { countryExpanded = false }
+                ) {
+                    COUNTRIES.forEach { item ->
+                        DropdownMenuItem(
+                            text = { Text(text = item, color = NewFlexWhite) },
+                            onClick = {
+                                country = item
+                                countryExpanded = false
+                                error = null
+                            }
+                        )
+                    }
                 }
             }
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "My channels (optional)",
-            color = NewFlexWhite,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        OutlinedTextField(
-            value = youtube,
-            onValueChange = { youtube = it; error = null; info = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(text = "YouTube channel URL") },
-            placeholder = { Text(text = "https://youtube.com/@yourchannel", color = NewFlexMuted) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            colors = fieldColors
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = facebook,
-            onValueChange = { facebook = it; error = null; info = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(text = "Facebook URL") },
-            placeholder = { Text(text = "https://facebook.com/yourpage", color = NewFlexMuted) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            colors = fieldColors
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = instagram,
-            onValueChange = { instagram = it; error = null; info = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(text = "Instagram URL or username") },
-            placeholder = { Text(text = "https://instagram.com/yourname", color = NewFlexMuted) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            colors = fieldColors
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        if (error != null) {
-            Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = phone,
+                onValueChange = { phone = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Phone number (optional)") },
+                placeholder = { Text(text = "+92 3XX XXXXXXX", color = NewFlexMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = bio,
+                onValueChange = { if (it.length <= 200) bio = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Bio (optional)") },
+                placeholder = { Text(text = "A few words about you", color = NewFlexMuted) },
+                minLines = 2,
+                maxLines = 4,
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "My channels (optional)",
+                color = NewFlexWhite,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
             Spacer(modifier = Modifier.height(8.dp))
-        }
-        if (info != null) {
-            Text(text = info ?: "", color = NewFlexCyan, fontSize = 14.sp)
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-        Button(
-            onClick = { doSaveProfile() },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-        ) {
-            if (busy) {
-                CircularProgressIndicator(color = NewFlexWhite)
-            } else {
-                Text(text = "Save Profile", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+            OutlinedTextField(
+                value = youtube,
+                onValueChange = { youtube = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "YouTube channel URL") },
+                placeholder = { Text(text = "https://youtube.com/@yourchannel", color = NewFlexMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = facebook,
+                onValueChange = { facebook = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Facebook URL") },
+                placeholder = { Text(text = "https://facebook.com/yourpage", color = NewFlexMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = instagram,
+                onValueChange = { instagram = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Instagram URL or username") },
+                placeholder = { Text(text = "https://instagram.com/yourname", color = NewFlexMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            if (error != null) {
+                Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(8.dp))
             }
+            if (info != null) {
+                Text(text = info ?: "", color = NewFlexCyan, fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+            Button(
+                onClick = { doSaveProfile() },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+            ) {
+                if (busy) {
+                    CircularProgressIndicator(color = NewFlexWhite)
+                } else {
+                    Text(text = "Save Profile", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { editing = false; error = null; info = null },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(text = "Cancel", color = NewFlexMuted, fontWeight = FontWeight.Bold)
+            }
+            Spacer(modifier = Modifier.height(24.dp))
         }
-        Spacer(modifier = Modifier.height(24.dp))
+
+        // ---- My reviews (profile view only) ----
+        if (!editing && reviewsAvailable) {
+            Text(
+                text = "My Reviews",
+                color = NewFlexWhite,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Star ratings and reviews you gave on movies and shows.",
+                color = NewFlexMuted,
+                fontSize = 13.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            if (reviewsLoading) {
+                CircularProgressIndicator(color = NewFlexCyan)
+            } else if (myReviews.isEmpty()) {
+                Text(
+                    text = "You haven't reviewed anything yet. Open a movie or show and rate it.",
+                    color = NewFlexMuted,
+                    fontSize = 14.sp
+                )
+            } else {
+                myReviews.forEach { item ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onReviewClick(
+                                    if (item.review.mediaType == "tv") ReleaseKind.TV else ReleaseKind.MOVIE,
+                                    item.review.tmdbId
+                                )
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (item.posterUrl != null) {
+                            AsyncImage(
+                                model = item.posterUrl,
+                                contentDescription = item.title,
+                                modifier = Modifier
+                                    .size(48.dp, 72.dp)
+                                    .clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.Crop
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp, 72.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(NewFlexNavyLight),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = "?", color = NewFlexMuted, fontSize = 18.sp)
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                color = NewFlexWhite,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                for (star in 1..5) {
+                                    Icon(
+                                        imageVector = if (star <= item.review.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                        contentDescription = null,
+                                        tint = if (star <= item.review.rating) NewFlexGold else NewFlexMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                            }
+                            if (item.review.reviewText.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = item.review.reviewText,
+                                    color = NewFlexMuted,
+                                    fontSize = 13.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (item.review.updatedAt.isNotBlank()) {
+                                Text(
+                                    text = item.review.updatedAt.take(10),
+                                    color = NewFlexMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+        }
 
         Text(
             text = "Release Notifications",
@@ -669,12 +946,57 @@ fun AccountScreen(
             }
         }
         Spacer(modifier = Modifier.height(24.dp))
+
+        Text(
+            text = "Privacy Settings",
+            color = NewFlexWhite,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Change your ad consent choices (shown when you first opened the app).",
+            color = NewFlexMuted,
+            fontSize = 13.sp
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = { activity?.let { ConsentManager.showPrivacyOptions(it) } },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "Privacy settings", color = NewFlexCyan, fontWeight = FontWeight.Bold)
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+
         OutlinedButton(
             onClick = onLogout,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(text = "Log Out", color = NewFlexRed, fontWeight = FontWeight.Bold)
         }
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = { showDeleteDialog = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "Delete Account", color = NewFlexRed, fontWeight = FontWeight.Bold)
+        }
+        if (error != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
+        }
+        Spacer(modifier = Modifier.height(24.dp))
+        Text(
+            text = "This product uses the TMDB API but is not endorsed or certified by TMDB.",
+            color = NewFlexMuted,
+            fontSize = 12.sp
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Movie & TV data: TMDB • Music: Apple Music",
+            color = NewFlexMuted,
+            fontSize = 12.sp
+        )
         Spacer(modifier = Modifier.height(16.dp))
     }
 }

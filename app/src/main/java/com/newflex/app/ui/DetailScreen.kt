@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -30,11 +31,17 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +54,8 @@ import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.ProviderInfo
 import com.newflex.app.data.ReleaseKind
+import com.newflex.app.data.ReviewResult
+import com.newflex.app.data.ReviewsApi
 import com.newflex.app.data.TmdbVideo
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
@@ -55,6 +64,9 @@ import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
 import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DetailScreen(
@@ -66,12 +78,87 @@ fun DetailScreen(
     onOpenLink: (String) -> Unit,
     onPersonClick: (Int) -> Unit,
     onVideoClick: (TmdbVideo) -> Unit,
-    onImageClick: (String) -> Unit
+    onImageClick: (String) -> Unit,
+    /** Null when browsing as a guest — reviews need an account. */
+    accessToken: String? = null,
+    userId: String? = null,
+    onLoginClick: () -> Unit = {}
 ) {
     val detail by viewModel.detail.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    // The user's own rating/review on this title (movies & TV only).
+    var myRating by remember { mutableStateOf(0) }
+    var myReviewText by remember { mutableStateOf("") }
+    var reviewNote by remember { mutableStateOf<String?>(null) }
+    var reviewSaving by remember { mutableStateOf(false) }
+    var reviewLoaded by remember { mutableStateOf(false) }
+    val loggedIn = accessToken != null && !userId.isNullOrBlank()
+    val tmdbId = id.toIntOrNull()
 
     LaunchedEffect(kind, id) {
         viewModel.loadDetail(kind, id)
+    }
+
+    // Load the user's existing review when the detail opens.
+    LaunchedEffect(kind, id, accessToken, userId) {
+        reviewLoaded = false
+        reviewNote = null
+        if (!loggedIn || tmdbId == null ||
+            (kind != ReleaseKind.MOVIE && kind != ReleaseKind.TV)
+        ) {
+            return@LaunchedEffect
+        }
+        val result = withContext(Dispatchers.IO) {
+            ReviewsApi.getMyReview(
+                accessToken ?: "", userId ?: "", tmdbId,
+                if (kind == ReleaseKind.TV) "tv" else "movie"
+            )
+        }
+        when (result) {
+            is ReviewResult.Ok -> {
+                result.value?.let { review ->
+                    myRating = review.rating
+                    myReviewText = review.reviewText
+                }
+                reviewLoaded = true
+            }
+            is ReviewResult.AuthExpired -> {
+                reviewNote = "Your session expired. Please log in again to review."
+                reviewLoaded = true
+            }
+            is ReviewResult.Error -> {
+                // Reviews unavailable (e.g. table not set up yet) — the
+                // section still shows, saving will report the same note.
+                reviewNote = result.message
+                reviewLoaded = true
+            }
+        }
+    }
+
+    fun saveReview() {
+        if (!loggedIn || tmdbId == null) return
+        if (myRating !in 1..5) {
+            reviewNote = "Tap a star to rate this title first."
+            return
+        }
+        reviewSaving = true
+        reviewNote = null
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                ReviewsApi.saveReview(
+                    accessToken ?: "", userId ?: "", tmdbId,
+                    if (kind == ReleaseKind.TV) "tv" else "movie",
+                    myRating, myReviewText
+                )
+            }
+            reviewSaving = false
+            when (result) {
+                is ReviewResult.Ok -> reviewNote = "Your review is saved — it shows on your profile."
+                is ReviewResult.AuthExpired -> reviewNote = "Your session expired. Please log in again to review."
+                is ReviewResult.Error -> reviewNote = result.message
+            }
+        }
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -217,6 +304,87 @@ fun DetailScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(text = "Watch Trailer", color = NewFlexWhite)
+                    }
+                }
+                // Rate & review: 1–5 stars + optional text, stored in
+                // Supabase (one review per user per title, update allowed).
+                // Movies & TV only; guests are asked to log in first.
+                if (kind == ReleaseKind.MOVIE || kind == ReleaseKind.TV) {
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Rate & Review",
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    if (!loggedIn) {
+                        Text(
+                            text = "Log in to rate and review this title.",
+                            color = NewFlexMuted,
+                            fontSize = 14.sp
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(onClick = onLoginClick) {
+                            Text(text = "Log In to Review", color = NewFlexCyan)
+                        }
+                    } else if (!reviewLoaded) {
+                        CircularProgressIndicator(color = NewFlexCyan)
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            for (star in 1..5) {
+                                IconButton(
+                                    onClick = { myRating = star; reviewNote = null },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (star <= myRating) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                        contentDescription = "$star star${if (star > 1) "s" else ""}",
+                                        tint = if (star <= myRating) NewFlexGold else NewFlexMuted,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = myReviewText,
+                            onValueChange = { if (it.length <= 500) myReviewText = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            label = { Text(text = "Your review (optional)") },
+                            placeholder = { Text(text = "What did you think of it?", color = NewFlexMuted) },
+                            minLines = 2,
+                            maxLines = 4,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = NewFlexWhite,
+                                unfocusedTextColor = NewFlexWhite,
+                                focusedBorderColor = NewFlexCyan,
+                                unfocusedBorderColor = NewFlexMuted,
+                                cursorColor = NewFlexCyan,
+                                focusedLabelColor = NewFlexCyan,
+                                unfocusedLabelColor = NewFlexMuted
+                            )
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = { saveReview() },
+                            enabled = !reviewSaving && myRating in 1..5,
+                            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+                        ) {
+                            Text(
+                                text = if (reviewSaving) "Saving…" else "Save Review",
+                                color = NewFlexWhite,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (reviewNote != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = reviewNote ?: "",
+                                color = NewFlexMuted,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
                 // Costing: budget and box-office revenue.

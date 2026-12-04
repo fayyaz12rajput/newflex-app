@@ -158,6 +158,19 @@ class NewFlexViewModel : ViewModel() {
     private val _featuredPlaylists = MutableStateFlow<List<ReleaseItem>>(emptyList())
     val featuredPlaylists: StateFlow<List<ReleaseItem>> = _featuredPlaylists.asStateFlow()
 
+    /** Music genre categories (iTunes genre search). "All" = the top-songs list. */
+    val musicGenres: List<String> = listOf(
+        "All", "Pop", "Hip-Hop/Rap", "Rock", "R&B/Soul", "Dance",
+        "Electronic", "Latin", "Country", "K-Pop"
+    )
+    private val _musicGenre = MutableStateFlow("All")
+    val musicGenre: StateFlow<String> = _musicGenre.asStateFlow()
+    private val _genreSongs = MutableStateFlow<List<ReleaseItem>>(emptyList())
+    val genreSongs: StateFlow<List<ReleaseItem>> = _genreSongs.asStateFlow()
+    private val _genreLoading = MutableStateFlow(false)
+    val genreLoading: StateFlow<Boolean> = _genreLoading.asStateFlow()
+    private val genreSongsCache = HashMap<String, List<ReleaseItem>>()
+
     // ---- Search ----
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -246,25 +259,21 @@ class NewFlexViewModel : ViewModel() {
     }
 
     /**
-     * Fetches what released today: movies (TMDB discover by release date),
-     * TV shows airing today, and new albums whose Apple Music release date
-     * is today. Runs once per home load — no polling.
+     * Fetches what released today — exact date match only, capped per list
+     * (see ReleaseNotifications.fetchTodayReleases). Runs once per home
+     * load — no polling. When nothing released today the lists stay empty
+     * and the bell shows no badge.
      */
     fun loadTodayReleases() {
         viewModelScope.launch {
             _todayLoading.value = true
-            val today = TmdbApi.todayIso()
-            val (movies, tv, music) = withContext(Dispatchers.IO) {
-                Triple(
-                    TmdbApi.moviesReleasedToday().map { it.toReleaseItem(ReleaseKind.MOVIE) },
-                    TmdbApi.airingTodayTv().map { it.toReleaseItem(ReleaseKind.TV) },
-                    ItunesApi.newReleaseAlbums().filter { it.releaseDate == today }
-                )
+            val releases = withContext(Dispatchers.IO) {
+                com.newflex.app.data.ReleaseNotifications.fetchTodayReleases()
             }
-            _todayMovies.value = movies
-            _todayTv.value = tv
-            _todayMusic.value = music
-            _todayCount.value = movies.size + tv.size + music.size
+            _todayMovies.value = releases.movies
+            _todayTv.value = releases.tv
+            _todayMusic.value = releases.music
+            _todayCount.value = releases.total
             _todayLoading.value = false
         }
     }
@@ -419,6 +428,33 @@ class NewFlexViewModel : ViewModel() {
             }
             (_topSongs.value + _newAlbums.value + _topAlbums.value).forEach { musicCache[it.id] = it }
             _musicLoading.value = false
+        }
+    }
+
+    /**
+     * Loads one genre's songs for the Music screen's category chips
+     * (iTunes genre search). "All" shows the top-songs list instead.
+     * Genre results are cached, so switching back does not re-fetch.
+     */
+    fun loadMusicGenre(genre: String) {
+        _musicGenre.value = genre
+        if (genre == "All") {
+            _genreSongs.value = emptyList()
+            return
+        }
+        genreSongsCache[genre]?.let {
+            _genreSongs.value = it
+            return
+        }
+        viewModelScope.launch {
+            _genreLoading.value = true
+            val songs = withContext(Dispatchers.IO) { ItunesApi.topSongsByGenre(genre) }
+            genreSongsCache[genre] = songs
+            if (_musicGenre.value == genre) {
+                _genreSongs.value = songs
+            }
+            songs.forEach { musicCache[it.id] = it }
+            _genreLoading.value = false
         }
     }
 

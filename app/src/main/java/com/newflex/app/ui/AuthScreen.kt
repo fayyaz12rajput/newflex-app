@@ -62,6 +62,8 @@ private fun isValidEmail(email: String): Boolean =
 
 /**
  * Login / Sign Up / Forgot Password for New Flex (Supabase Auth).
+ * Login is the first/default screen; Sign Up is a secondary link
+ * ("Don't have an account? Sign up") for users without an account.
  * Sign Up: email, password, confirm password, country, and a simple in-app
  * human check ("I'm not a robot" + an addition question). This is a basic
  * in-app check, not Google reCAPTCHA.
@@ -72,7 +74,7 @@ fun AuthScreen(
     onAuthSuccess: (FlexUser, String, String) -> Unit,
     onContinueAsGuest: () -> Unit
 ) {
-    var mode by remember { mutableStateOf(AuthMode.SIGNUP) }
+    var mode by remember { mutableStateOf(AuthMode.LOGIN) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
@@ -416,7 +418,7 @@ fun AuthScreen(
                     Text(text = "Forgot password?", color = NewFlexCyan)
                 }
                 TextButton(onClick = { mode = AuthMode.SIGNUP; error = null; info = null }) {
-                    Text(text = "No account yet? Sign up", color = NewFlexCyan)
+                    Text(text = "Don't have an account? Sign up", color = NewFlexCyan)
                 }
             }
             AuthMode.SIGNUP -> {

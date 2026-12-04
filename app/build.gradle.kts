@@ -13,8 +13,8 @@ android {
         applicationId = "com.newflex.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.2"
+        versionCode = 3
+        versionName = "1.3"
 
         // Free TMDB API key (v3). Get one at themoviedb.org > Settings > API.
         // The key is passed at build time as a Gradle property (-PTMDB_API_KEY=...)
@@ -105,6 +105,10 @@ dependencies {
 
     // Google Mobile Ads (AdMob banner)
     implementation("com.google.android.gms:play-services-ads:23.0.0")
+
+    // Google User Messaging Platform — consent form for ads (first launch
+    // + "Privacy settings" on the Account screen)
+    implementation("com.google.android.ump:user-messaging-platform:3.0.0")
 
     // Chrome Custom Tabs — YouTube videos open in real Chrome inside the app
     implementation("androidx.browser:browser:1.8.0")

@@ -122,4 +122,34 @@ object ItunesApi {
             emptyList()
         }
     }
+
+    /**
+     * Top songs of one genre (iTunes Search API, attribute=genreTerm).
+     * Powers the Music screen's genre categories — each category shows
+     * its own songs instead of one long mixed list.
+     */
+    fun topSongsByGenre(genre: String): List<ReleaseItem> {
+        if (genre.isBlank()) return emptyList()
+        val encoded = URLEncoder.encode(genre, "UTF-8")
+        val body = get(
+            "https://itunes.apple.com/search?term=$encoded&media=music" +
+                "&entity=song&attribute=genreTerm&limit=50&country=US"
+        ) ?: return emptyList()
+        return try {
+            json.decodeFromString<ItunesSearchResponse>(body).results.map { t ->
+                ReleaseItem(
+                    id = "song-${t.trackId}",
+                    kind = ReleaseKind.MUSIC_SONG,
+                    title = t.displayTitle,
+                    subtitle = t.artistName ?: "",
+                    posterUrl = t.artworkUrl(),
+                    releaseDate = t.releaseDate?.take(10) ?: "",
+                    genres = listOfNotNull(t.genre),
+                    externalUrl = t.trackViewUrl ?: t.collectionViewUrl
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
 }

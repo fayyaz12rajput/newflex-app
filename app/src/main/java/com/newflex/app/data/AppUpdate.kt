@@ -30,14 +30,16 @@ data class AppUpdateInfo(val version: String, val downloadUrl: String)
  * no uninstall of the old version is needed (same package, higher
  * versionCode, so Android upgrades in place and keeps accounts/data).
  *
- * The check runs at most once a day. The download receiver is registered
- * for the activity's lifetime; if the app is killed before the download
- * finishes, [resumePendingInstall] picks the finished download up on the
- * next start.
+ * The check runs on every app start; when a newer release is found Home
+ * shows a prominent update dialog (the Account screen keeps its update
+ * section too). The download receiver is registered for the activity's
+ * lifetime; if the app is killed before the download finishes,
+ * [resumePendingInstall] picks the finished download up on the next start.
  */
 object AppUpdater {
     private const val PREFS = "newflex_prefs"
     private const val KEY_LAST_CHECK = "last_update_check"
+    private const val KEY_DISMISSED_UPDATE = "dismissed_update_version"
     private const val KEY_DOWNLOAD_ID = "update_download_id"
     private const val KEY_DOWNLOAD_FILE = "update_download_file"
     private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
@@ -59,6 +61,22 @@ object AppUpdater {
     fun markChecked(context: Context) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
+    }
+
+    /**
+     * The Home update dialog's "Later" choice: remembers the dismissed
+     * version so the dialog does not nag again for the same release.
+     * A newer version still prompts.
+     */
+    fun isUpdateDismissed(context: Context, version: String): Boolean {
+        val dismissed = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_DISMISSED_UPDATE, null)
+        return dismissed == version
+    }
+
+    fun dismissUpdate(context: Context, version: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_DISMISSED_UPDATE, version).apply()
     }
 
     /** Returns update info when the latest GitHub tag is newer than this build. */

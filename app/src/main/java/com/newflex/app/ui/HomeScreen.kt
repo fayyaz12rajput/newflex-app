@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -20,16 +21,22 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.AppUpdateInfo
+import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
@@ -64,6 +71,56 @@ fun HomeScreen(
     val homeGenres by viewModel.homeGenres.collectAsState()
     val topPeople by viewModel.topPeople.collectAsState()
     val tmdbConfigured = viewModel.tmdbConfigured
+
+    // Prominent update dialog on Home: when a newer version is found the
+    // app checks on start and asks right here. "Later" dismisses it for
+    // this version (the Account screen still shows the update card).
+    val context = LocalContext.current
+    var updateDismissed by remember(updateInfo?.version) {
+        mutableStateOf(
+            updateInfo?.let { AppUpdater.isUpdateDismissed(context, it.version) } ?: true
+        )
+    }
+    if (updateInfo != null && !updateDismissed) {
+        AlertDialog(
+            onDismissRequest = {
+                AppUpdater.dismissUpdate(context, updateInfo.version)
+                updateDismissed = true
+            },
+            title = {
+                Text(
+                    text = "New update v${updateInfo.version} is available",
+                    color = NewFlexWhite,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "Download it now — no need to uninstall first, your account and data stay as they are.",
+                    color = NewFlexMuted
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        updateDismissed = true
+                        onUpdateClick()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+                ) {
+                    Text(text = "Update", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    AppUpdater.dismissUpdate(context, updateInfo.version)
+                    updateDismissed = true
+                }) {
+                    Text(text = "Later", color = NewFlexCyan)
+                }
+            }
+        )
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (updateInfo != null) {

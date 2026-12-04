@@ -24,8 +24,9 @@ import java.util.concurrent.TimeUnit
  */
 /**
  * A New Flex user. Profile fields live in Supabase user_metadata
- * (name, country, avatar_url, youtube_url, facebook_url, instagram_url).
- * Email is the account identity and cannot be changed from the app.
+ * (name, country, phone, bio, avatar_url, youtube_url, facebook_url,
+ * instagram_url). Email is the account identity and cannot be changed
+ * from the app.
  */
 data class FlexUser(
     val email: String,
@@ -35,7 +36,9 @@ data class FlexUser(
     val avatarUrl: String = "",
     val youtubeUrl: String = "",
     val facebookUrl: String = "",
-    val instagramUrl: String = ""
+    val instagramUrl: String = "",
+    val phone: String = "",
+    val bio: String = ""
 )
 
 sealed class AuthResult {
@@ -47,6 +50,12 @@ object SupabaseAuth {
     private const val SUPABASE_URL = "https://ptqabjgwahcomvvbftdk.supabase.co"
     private const val SUPABASE_ANON_KEY =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cWFiamd3YWhjb212dmJmdGRrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NDkxNDksImV4cCI6MjExMTQyNTE0OX0.sJsnEDpWVgvKhXK839YztlqF6wLmU5TbaFktoZ2UiFQ"
+
+    /** The Supabase REST base URL (shared by the reviews API). */
+    val restBaseUrl: String get() = SUPABASE_URL
+
+    /** The public anon key (shared by the reviews API). */
+    val anonKey: String get() = SUPABASE_ANON_KEY
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
@@ -84,10 +93,13 @@ object SupabaseAuth {
             val youtubeUrl = meta?.get("youtube_url")?.jsonPrimitive?.content ?: ""
             val facebookUrl = meta?.get("facebook_url")?.jsonPrimitive?.content ?: ""
             val instagramUrl = meta?.get("instagram_url")?.jsonPrimitive?.content ?: ""
+            val phone = meta?.get("phone")?.jsonPrimitive?.content ?: ""
+            val bio = meta?.get("bio")?.jsonPrimitive?.content ?: ""
             FlexUser(
                 email = email, country = country, name = name, id = id,
                 avatarUrl = avatarUrl, youtubeUrl = youtubeUrl,
-                facebookUrl = facebookUrl, instagramUrl = instagramUrl
+                facebookUrl = facebookUrl, instagramUrl = instagramUrl,
+                phone = phone, bio = bio
             )
         } catch (_: Exception) {
             null
@@ -176,6 +188,80 @@ object SupabaseAuth {
     }
 
     /**
+     * Refreshes an expired access token with the saved refresh token
+     * (GoTrue: POST /auth/v1/token?grant_type=refresh_token). Supabase
+     * access tokens expire after 1 hour — without this call a user who
+     * closes and reopens the app later is silently logged out. Returns
+     * fresh tokens (the refresh token is rotated, so save both).
+     */
+    fun refreshSession(refreshToken: String): AuthResult {
+        val payload = """{"refresh_token":"$refreshToken"}"""
+        val request = baseRequest("/auth/v1/token?grant_type=refresh_token")
+            .post(payload.toRequestBody(jsonMedia))
+            .build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    return AuthResult.Error(
+                        errorMessage(body, "Your session expired. Please log in again.")
+                    )
+                }
+                val (access, refresh) = parseTokens(body)
+                val user = parseUser(body)
+                    ?: return AuthResult.Error("Could not read your account. Please log in again.")
+                if (access.isEmpty()) {
+                    return AuthResult.Error("Your session expired. Please log in again.")
+                }
+                AuthResult.Success(user, access, refresh)
+            }
+        } catch (e: Exception) {
+            AuthResult.Error("Network error: ${e.message ?: "could not reach the server"}. Please check your connection.")
+        }
+    }
+
+    /**
+     * True when a JWT access token's `exp` claim is in the past.
+     * Unparseable tokens return false (validated by the server instead).
+     */
+    fun isJwtExpired(token: String): Boolean {
+        return try {
+            val parts = token.split(".")
+            if (parts.size < 2) return false
+            val decoded = android.util.Base64.decode(
+                parts[1], android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
+            )
+            val exp = json.parseToJsonElement(String(decoded, Charsets.UTF_8))
+                .jsonObject["exp"]?.jsonPrimitive?.content?.toLongOrNull()
+                ?: return false
+            exp * 1000L <= System.currentTimeMillis()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Permanently deletes the logged-in user's Supabase account
+     * (DELETE /auth/v1/user with the user's token). Returns null on
+     * success, or an error message to show.
+     */
+    fun deleteAccount(accessToken: String): String? {
+        val request = userRequest(accessToken, "/auth/v1/user").delete().build()
+        return try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    errorMessage(body, "Could not delete your account. Please try again or email us at mfayyazrajput1@gmail.com.")
+                } else {
+                    null
+                }
+            }
+        } catch (e: Exception) {
+            "Network error: ${e.message ?: "could not reach the server"}. Please check your connection."
+        }
+    }
+
+    /**
      * Sends Supabase's password-reset link to the user's Gmail.
      * Returns null on success, or an error message to show.
      */
@@ -199,9 +285,10 @@ object SupabaseAuth {
     }
 
     /**
-     * Updates the logged-in user's profile (name, country, avatar URL and
-     * social links, stored in Supabase user_metadata). Fields default to ""
-     * (cleared) when not supplied. Returns null on success, or an error message.
+     * Updates the logged-in user's profile (name, country, phone, bio,
+     * avatar URL and social links, stored in Supabase user_metadata).
+     * Fields default to "" (cleared) when not supplied. Returns null on
+     * success, or an error message.
      */
     fun updateProfile(
         accessToken: String,
@@ -210,10 +297,12 @@ object SupabaseAuth {
         avatarUrl: String = "",
         youtubeUrl: String = "",
         facebookUrl: String = "",
-        instagramUrl: String = ""
+        instagramUrl: String = "",
+        phone: String = "",
+        bio: String = ""
     ): String? {
         val clean: (String) -> String = { it.trim().replace("\"", "").replace("\\", "") }
-        val payload = "{\"data\":{\"name\":\"" + clean(name) + "\",\"country\":\"" + clean(country) + "\",\"avatar_url\":\"" + clean(avatarUrl) + "\",\"youtube_url\":\"" + clean(youtubeUrl) + "\",\"facebook_url\":\"" + clean(facebookUrl) + "\",\"instagram_url\":\"" + clean(instagramUrl) + "\"}}"
+        val payload = "{\"data\":{\"name\":\"" + clean(name) + "\",\"country\":\"" + clean(country) + "\",\"avatar_url\":\"" + clean(avatarUrl) + "\",\"youtube_url\":\"" + clean(youtubeUrl) + "\",\"facebook_url\":\"" + clean(facebookUrl) + "\",\"instagram_url\":\"" + clean(instagramUrl) + "\",\"phone\":\"" + clean(phone) + "\",\"bio\":\"" + clean(bio) + "\"}}"
         val request = userRequest(accessToken, "/auth/v1/user")
             .put(payload.toRequestBody(jsonMedia))
             .build()
@@ -306,6 +395,8 @@ object AuthSession {
     private const val KEY_YOUTUBE = "youtube_url"
     private const val KEY_FACEBOOK = "facebook_url"
     private const val KEY_INSTAGRAM = "instagram_url"
+    private const val KEY_PHONE = "phone"
+    private const val KEY_BIO = "bio"
 
     data class SavedSession(
         val accessToken: String,
@@ -325,10 +416,12 @@ object AuthSession {
             .putString(KEY_YOUTUBE, user.youtubeUrl)
             .putString(KEY_FACEBOOK, user.facebookUrl)
             .putString(KEY_INSTAGRAM, user.instagramUrl)
+            .putString(KEY_PHONE, user.phone)
+            .putString(KEY_BIO, user.bio)
             .apply()
     }
 
-    /** Updates only the stored profile fields (name/country/avatar/links), keeping tokens. */
+    /** Updates only the stored profile fields (name/country/avatar/links/phone/bio), keeping tokens. */
     fun updateUser(context: Context, user: FlexUser) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(KEY_EMAIL, user.email)
@@ -338,6 +431,8 @@ object AuthSession {
             .putString(KEY_YOUTUBE, user.youtubeUrl)
             .putString(KEY_FACEBOOK, user.facebookUrl)
             .putString(KEY_INSTAGRAM, user.instagramUrl)
+            .putString(KEY_PHONE, user.phone)
+            .putString(KEY_BIO, user.bio)
             .apply()
     }
 

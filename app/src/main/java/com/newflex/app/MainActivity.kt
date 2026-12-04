@@ -59,6 +59,7 @@ import coil.compose.AsyncImage
 import com.google.android.gms.ads.MobileAds
 import com.newflex.app.data.AppUpdateInfo
 import com.newflex.app.data.AppUpdater
+import com.newflex.app.data.AuthResult
 import com.newflex.app.data.AuthSession
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ReleaseItem
@@ -72,6 +73,7 @@ import com.newflex.app.ui.AuthScreen
 import com.newflex.app.ui.BannerAd
 import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
+import com.newflex.app.ui.ConsentManager
 import com.newflex.app.ui.DetailScreen
 import com.newflex.app.ui.HomeScreen
 import com.newflex.app.ui.ImageViewerScreen
@@ -121,6 +123,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MobileAds.initialize(this)
+        // Ad consent (UMP): shows the consent form on first launch when
+        // required; afterwards the user can change it in My Account.
+        ConsentManager.requestConsent(this)
         AdsManager.loadInterstitial(this)
         AdsManager.loadRewarded(this)
         // Daily ~9 AM release alerts (only notifies when the user enabled
@@ -136,13 +141,12 @@ class MainActivity : ComponentActivity() {
                 var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
                 var updateBlocked by remember { mutableStateOf(false) }
 
-                // In-app update check, at most once a day.
+                // In-app update check, on every app start. When a newer
+                // GitHub release is found, Home shows a prominent dialog
+                // (and the Account screen keeps its update section).
                 LaunchedEffect(Unit) {
-                    if (AppUpdater.isCheckDue(context)) {
-                        val info = withContext(Dispatchers.IO) { AppUpdater.checkForUpdate() }
-                        AppUpdater.markChecked(context)
-                        if (info != null) updateInfo = info
-                    }
+                    val info = withContext(Dispatchers.IO) { AppUpdater.checkForUpdate() }
+                    if (info != null) updateInfo = info
                 }
 
                 val handleUpdateClick: () -> Unit = {
@@ -154,19 +158,26 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Restore the saved session: the token is validated against
-                // Supabase, so a logged-in user stays logged in. With no
-                // saved session the app opens as a guest — login is optional.
+                // Restore the saved session. Supabase access tokens expire
+                // after 1 hour, so a stored token is validated first and
+                // refreshed with the saved refresh token when it is expired
+                // or rejected — the login now persists until uninstall or
+                // explicit log out, not just until the token expires.
+                // With no saved session the app opens as a guest.
                 LaunchedEffect(Unit) {
                     val saved = AuthSession.load(context)
                     if (saved == null) {
                         authState = AuthState.Guest
                     } else {
-                        val user = withContext(Dispatchers.IO) {
-                            SupabaseAuth.getUser(saved.accessToken)
+                        val restored = withContext(Dispatchers.IO) {
+                            restoreSession(saved)
                         }
-                        if (user != null) {
-                            authState = AuthState.LoggedIn(user, saved.accessToken)
+                        if (restored != null) {
+                            val (user, access, refresh) = restored
+                            if (access != saved.accessToken || refresh != saved.refreshToken) {
+                                AuthSession.save(context, user, access, refresh)
+                            }
+                            authState = AuthState.LoggedIn(user, access)
                         } else {
                             AuthSession.clear(context)
                             authState = AuthState.Guest
@@ -413,7 +424,15 @@ private fun MainNav(
                         onOpenLink = openVideoInApp,
                         updateInfo = updateInfo,
                         updateBlocked = updateBlocked,
-                        onUpdateClick = onUpdateClick
+                        onUpdateClick = onUpdateClick,
+                        onAccountDeleted = {
+                            // The account is gone on the server — clear the
+                            // local session and drop back to guest mode.
+                            onLogout()
+                        },
+                        onReviewClick = { kind, tmdbId ->
+                            navController.navigate("detail/${kind.name}/$tmdbId")
+                        }
                     )
                 } else {
                     AuthScreen(
@@ -515,12 +534,18 @@ private fun MainNav(
                     onOpenLink = openVideoInApp,
                     onPersonClick = openPerson,
                     onVideoClick = { video ->
-                        // Extra videos play straight away (no rewarded ad).
-                        openVideoInApp("https://www.youtube.com/watch?v=${video.key}")
+                        // Extra videos count towards the same throttled
+                        // rewarded gate as trailers (every 8th click).
+                        AdsManager.showRewarded(activity) {
+                            openVideoInApp("https://www.youtube.com/watch?v=${video.key}")
+                        }
                     },
                     onImageClick = { imageUrl ->
                         navController.navigate("image/${Uri.encode(imageUrl)}")
-                    }
+                    },
+                    accessToken = (authState as? AuthState.LoggedIn)?.accessToken,
+                    userId = (authState as? AuthState.LoggedIn)?.user?.id,
+                    onLoginClick = { navController.navigate("auth") }
                 )
             }
             composable(
@@ -580,5 +605,30 @@ private fun MainNav(
                 )
             }
         }
+    }
+}
+
+/**
+ * Restores a saved Supabase session (blocking calls — run on Dispatchers.IO).
+ * Returns the user plus the (possibly refreshed) access and refresh tokens,
+ * or null when the session is gone and the user must log in again.
+ * 1. If the access token is still valid, it is validated with /auth/v1/user.
+ * 2. If it is expired (or rejected with 401), the saved refresh token is
+ *    exchanged for fresh tokens — this is what keeps the login alive across
+ *    app restarts after the 1-hour access token expires.
+ */
+private suspend fun restoreSession(
+    saved: AuthSession.SavedSession
+): Triple<FlexUser, String, String>? {
+    if (!SupabaseAuth.isJwtExpired(saved.accessToken)) {
+        val user = SupabaseAuth.getUser(saved.accessToken)
+        if (user != null) {
+            return Triple(user, saved.accessToken, saved.refreshToken)
+        }
+    }
+    if (saved.refreshToken.isBlank()) return null
+    return when (val result = SupabaseAuth.refreshSession(saved.refreshToken)) {
+        is AuthResult.Success -> Triple(result.user, result.accessToken, result.refreshToken)
+        is AuthResult.Error -> null
     }
 }

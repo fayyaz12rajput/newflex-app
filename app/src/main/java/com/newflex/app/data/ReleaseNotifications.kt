@@ -18,8 +18,20 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.newflex.app.MainActivity
 import com.newflex.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
+
+/** What actually released today — movies, TV and music, already filtered. */
+data class TodayReleases(
+    val movies: List<ReleaseItem>,
+    val tv: List<ReleaseItem>,
+    val music: List<ReleaseItem>
+) {
+    val total: Int get() = movies.size + tv.size + music.size
+    val isEmpty: Boolean get() = total == 0
+}
 
 /**
  * Daily release alerts — local only, no FCM server involved.
@@ -83,6 +95,35 @@ object ReleaseNotifications {
         (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
             .createNotificationChannel(channel)
     }
+
+    /**
+     * Fetches ONLY what released today — exact date match, nothing else.
+     * Movies: TMDB discover is already date-filtered, but the returned
+     * release_date is checked again client-side (TMDB's primary release
+     * date can differ by region). TV: shows with an episode airing today,
+     * most popular first. Music: albums whose Apple Music release date is
+     * today. Each list is capped at 10, so the bell and the notification
+     * never dump ~40 random items at once. Used by both the daily worker
+     * and the in-app Notifications screen, so they always agree.
+     */
+    suspend fun fetchTodayReleases(): TodayReleases = withContext(Dispatchers.IO) {
+        val today = TmdbApi.todayIso()
+        val movies = TmdbApi.moviesReleasedToday()
+            .filter { (it.releaseDate ?: "") == today }
+            .sortedByDescending { it.voteCount ?: 0 }
+            .take(MAX_TODAY_ITEMS)
+            .map { it.toReleaseItem(ReleaseKind.MOVIE) }
+        val tv = TmdbApi.airingTodayTv()
+            .sortedByDescending { it.voteCount ?: 0 }
+            .take(MAX_TODAY_ITEMS)
+            .map { it.toReleaseItem(ReleaseKind.TV) }
+        val music = ItunesApi.newReleaseAlbums()
+            .filter { it.releaseDate == today }
+            .take(MAX_TODAY_ITEMS)
+        TodayReleases(movies, tv, music)
+    }
+
+    private const val MAX_TODAY_ITEMS = 10
 }
 
 /** Runs once a day (~9 AM) and posts today's releases as one notification. */
@@ -93,16 +134,16 @@ class ReleaseWorker(appContext: Context, params: WorkerParameters) :
         val context = applicationContext
         if (!ReleaseNotifications.isEnabled(context)) return Result.success()
         if (!ReleaseNotifications.hasPermission(context)) return Result.success()
-        val today = TmdbApi.todayIso()
-        val movies = TmdbApi.moviesReleasedToday()
-        val tv = TmdbApi.airingTodayTv()
-        val music = ItunesApi.newReleaseAlbums().filter { it.releaseDate == today }
+        // Only today's releases — and NO notification at all when nothing
+        // released today (previously the bell/list filled with ~40 items).
+        val releases = ReleaseNotifications.fetchTodayReleases()
+        if (releases.isEmpty) return Result.success()
         val titles = ArrayList<String>()
-        movies.take(3).forEach { titles += "Movie: ${it.displayTitle}" }
-        tv.take(3).forEach { titles += "Series: ${it.displayTitle}" }
-        music.take(3).forEach { titles += "Song: ${it.title}" }
+        releases.movies.take(3).forEach { titles += "Movie: ${it.title}" }
+        releases.tv.take(3).forEach { titles += "Series: ${it.title}" }
+        releases.music.take(3).forEach { titles += "Song: ${it.title}" }
         if (titles.isEmpty()) return Result.success()
-        val total = movies.size + tv.size + music.size
+        val total = releases.total
         val text = titles.joinToString("\n") +
             if (total > titles.size) "\n+${total - titles.size} more" else ""
         ReleaseNotifications.createChannel(context)
