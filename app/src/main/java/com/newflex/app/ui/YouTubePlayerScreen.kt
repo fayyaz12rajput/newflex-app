@@ -56,6 +56,7 @@ import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Plain holder (not state): assigned inside the WebView factory, read by BackHandler. */
@@ -68,10 +69,34 @@ private class PlayerFullscreenHandle {
  * arrives on a background thread; the caller posts to the main thread).
  * States: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued.
  */
-private class PlayerStateBridge(private val onState: (Int) -> Unit) {
+private class PlayerStateBridge(
+    private val onState: (Int) -> Unit,
+    private val onReady: () -> Unit,
+    private val onError: (Int) -> Unit,
+    private val onApiTimeout: () -> Unit
+) {
     @JavascriptInterface
     fun onPlayerStateChange(state: Int) {
         onState(state)
+    }
+
+    /** IFrame player created and ready (onReady fired). */
+    @JavascriptInterface
+    fun onPlayerReady() {
+        onReady()
+    }
+
+    /** IFrame onError: 2 bad parameter, 5 HTML5 player error, 100 not
+     * found, 101/150 embedding not allowed by the owner. */
+    @JavascriptInterface
+    fun onPlayerError(code: Int) {
+        onError(code)
+    }
+
+    /** The iframe_api script never arrived, even after one re-request. */
+    @JavascriptInterface
+    fun onApiTimeout() {
+        onApiTimeout()
     }
 }
 
@@ -111,7 +136,10 @@ private class PlayerStateBridge(private val onState: (Int) -> Unit) {
  * it fails, the player still plays and the app's own [appTitle] shows.
  * Full-screen works (WebChromeClient custom view); back first exits
  * full-screen. Leaving the screen destroys the WebView, so playback
- * stops when the user navigates away.
+ * stops when the user navigates away. While the player loads, a
+ * spinner shows until the player itself reports ready; if the video
+ * never loads, an error state with Retry appears instead of a
+ * black box.
  */
 @Composable
 fun InlineYouTubePlayer(
@@ -122,7 +150,13 @@ fun InlineYouTubePlayer(
     val context = LocalContext.current
     val activity = context as? Activity
     var detail by remember { mutableStateOf<YouTubeVideoDetail?>(null) }
-    var pageLoaded by remember { mutableStateOf(false) }
+    // True once the IFrame player itself reports ready. The spinner
+    // stays up until then: the page HTML finishes almost instantly,
+    // long before any YouTube script arrives, so page load says
+    // nothing about the player. Any bridge call at all counts as
+    // contact with the player.
+    var playerReady by remember { mutableStateOf(false) }
+    var bridgeContacted by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
@@ -136,12 +170,25 @@ fun InlineYouTubePlayer(
     // Metadata for the info row below the player — best effort only,
     // never gates playback.
     LaunchedEffect(videoKey) {
-        pageLoaded = false
+        playerReady = false
+        bridgeContacted = false
         loadFailed = false
         isPlaying = false
         detail = null
         if (videoKey.isBlank()) return@LaunchedEffect
         detail = withContext(Dispatchers.IO) { YouTubeApi.getVideoDetail(videoKey) }
+    }
+
+    // Backstop: if the player never talks back at all (its scripts
+    // stalled and the in-page watchdog never fired either), stop
+    // showing a black box and offer Retry instead of waiting
+    // forever. Any bridge contact cancels this — a player that is
+    // buffering keeps loading.
+    LaunchedEffect(videoKey, reloadNonce) {
+        delay(45_000)
+        if (!bridgeContacted && !loadFailed) {
+            loadFailed = true
+        }
     }
 
     // Play / pause this video by its videoId (the IFrame API instance
@@ -188,9 +235,32 @@ fun InlineYouTubePlayer(
                             // IFrame API <-> app bridge: the player reports
                             // its state (playing/paused/ended/...) here.
                             addJavascriptInterface(
-                                PlayerStateBridge { state ->
-                                    post { isPlaying = (state == 1) }
-                                },
+                                PlayerStateBridge(
+                                    onState = { state ->
+                                        post {
+                                            bridgeContacted = true
+                                            isPlaying = (state == 1)
+                                        }
+                                    },
+                                    onReady = {
+                                        post {
+                                            bridgeContacted = true
+                                            playerReady = true
+                                        }
+                                    },
+                                    onError = { _ ->
+                                        post {
+                                            bridgeContacted = true
+                                            loadFailed = true
+                                        }
+                                    },
+                                    onApiTimeout = {
+                                        post {
+                                            bridgeContacted = true
+                                            loadFailed = true
+                                        }
+                                    }
+                                ),
                                 "NewFlexPlayer"
                             )
                             settings.javaScriptEnabled = true
@@ -199,10 +269,10 @@ fun InlineYouTubePlayer(
                             // the user gesture, so it plays with sound).
                             settings.mediaPlaybackRequiresUserGesture = false
                             webViewClient = object : WebViewClient() {
-                                override fun onPageFinished(view: WebView?, url: String?) {
-                                    pageLoaded = true
-                                }
-
+                                // No onPageFinished signal: the inline
+                                // HTML finishes almost instantly, long
+                                // before the YouTube scripts arrive, so
+                                // it says nothing about the player.
                                 override fun onReceivedError(
                                     view: WebView?,
                                     request: WebResourceRequest?,
@@ -217,10 +287,17 @@ fun InlineYouTubePlayer(
                                     view: WebView?,
                                     request: WebResourceRequest?
                                 ): Boolean {
-                                    // Keep the video in place: only the
-                                    // embed itself may load. A tap on the
+                                    // The player's own iframe machinery
+                                    // (embed, consent and account hops)
+                                    // loads in subframes — never block
+                                    // those, or the video source itself
+                                    // is cut off before it reaches the
+                                    // player. Only the main frame is
+                                    // guarded: it may only ever be the
+                                    // embed itself, so a tap on the
                                     // YouTube logo / "Watch on YouTube"
-                                    // must not open a YouTube page here.
+                                    // can never open a YouTube page here.
+                                    if (request?.isForMainFrame == false) return false
                                     val url = request?.url?.toString() ?: return true
                                     return !(url.startsWith("https://www.youtube.com/embed/") ||
                                         url.startsWith("https://www.youtube-nocookie.com/embed/") ||
@@ -292,7 +369,10 @@ fun InlineYouTubePlayer(
                     }
                 )
             }
-            if (!pageLoaded && !loadFailed) {
+            // Loading until the IFrame player itself reports ready —
+            // not just until the page HTML loads (that happens in a
+            // blink, before any YouTube script arrives).
+            if (!playerReady && !loadFailed) {
                 CircularProgressIndicator(
                     color = NewFlexCyan,
                     modifier = Modifier.align(Alignment.Center)
@@ -312,7 +392,8 @@ fun InlineYouTubePlayer(
                     Button(
                         onClick = {
                             loadFailed = false
-                            pageLoaded = false
+                            playerReady = false
+                            bridgeContacted = false
                             reloadNonce++
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
@@ -446,10 +527,12 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
  * IFrame Player API page: (1) a container div in the layout holds the
  * player, inline, in place, same size as the video card; (2) the IFrame
  * API is loaded and a YT.Player is created with the videoId; (3) on
- * ready the player starts itself (playVideo — the tap was the user
- * gesture, so it plays with sound), and its own controls handle
- * play/pause/seek/fullscreen while it is showing. Stopping is the
- * WebView being destroyed when the player leaves composition.
+ * ready the player is explicitly given its video (loadVideoById — the
+ * videoId in the constructor alone is not trusted) and starts itself
+ * (playVideo — the tap was the user gesture, so it plays with sound),
+ * and its own controls handle play/pause/seek/fullscreen while it is
+ * showing. Stopping is the WebView being destroyed when the player
+ * leaves composition.
  * Safety: rel=0 (related videos only from the same channel, never
  * another channel), modestbranding=1, playsinline=1, iv_load_policy=3
  * (no annotations); and the moment the video ends (state 0) it is
@@ -467,17 +550,50 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "<script src=\"https://www.youtube.com/iframe_api\"></script>" +
         "<script>" +
         "var player;" +
+        "var videoLoaded = false;" +
+        // The video is loaded by an explicit command when the player
+        // is ready (loadVideoById), not only trusted to the videoId
+        // in the constructor: a player can be created while its
+        // initial video never sticks, and then it sits black with no
+        // video at all. A cued player is started the same way, and an
+        // unstarted player gets its video re-issued once.
         "function onYouTubeIframeAPIReady() {" +
+        "  if (player) return;" +
         "  player = new YT.Player('player', {" +
         "    videoId: '$safeKey'," +
         "    playerVars: { autoplay: 1, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3 }," +
-        "    events: { onReady: function(event) { event.target.playVideo(); }," +
+        "    events: { onReady: function(event) {" +
+        "        if (window.NewFlexPlayer) { window.NewFlexPlayer.onPlayerReady(); }" +
+        "        event.target.loadVideoById('$safeKey');" +
+        "        event.target.playVideo();" +
+        "      }," +
         "      onStateChange: function(event) {" +
         "        if (window.NewFlexPlayer) { window.NewFlexPlayer.onPlayerStateChange(event.data); }" +
         "        if (event.data === 0) { event.target.stopVideo(); }" +
+        "        if (event.data === 1 || event.data === 3) { videoLoaded = true; }" +
+        "        if (event.data === 5) { event.target.playVideo(); }" +
+        "        if (event.data === -1 && !videoLoaded) { videoLoaded = true; event.target.loadVideoById('$safeKey'); }" +
+        "      }," +
+        "      onError: function(event) {" +
+        "        if (window.NewFlexPlayer) { window.NewFlexPlayer.onPlayerError(event.data); }" +
         "      } }" +
         "  });" +
         "}" +
+        // If the IFrame API script itself never arrives, re-request
+        // it once, then tell the app so it can show Retry instead of
+        // a black box that never recovers.
+        "setTimeout(function() {" +
+        "  if (!window.YT || !window.YT.Player) {" +
+        "    var s = document.createElement('script');" +
+        "    s.src = 'https://www.youtube.com/iframe_api';" +
+        "    document.head.appendChild(s);" +
+        "    setTimeout(function() {" +
+        "      if ((!window.YT || !window.YT.Player) && window.NewFlexPlayer) {" +
+        "        window.NewFlexPlayer.onApiTimeout();" +
+        "      }" +
+        "    }, 12000);" +
+        "  }" +
+        "}, 12000);" +
         "</script>" +
         "</body></html>"
 }
