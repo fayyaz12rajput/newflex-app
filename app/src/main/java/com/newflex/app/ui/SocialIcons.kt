@@ -42,10 +42,9 @@ private fun vector(name: String, build: ImageVector.Builder.() -> Unit): ImageVe
     ).apply(build).build()
 
 private fun ImageVector.Builder.simplePath(data: String, fill: Color): ImageVector.Builder =
-    path(
-        pathData = PathParser().parsePathString(data).toNodes(),
-        fill = SolidColor(fill)
-    )
+    path(fill = SolidColor(fill)) {
+        addPathNodes(PathParser().parsePathString(data).toNodes())
+    }
 
 /** Red rounded play button (YouTube) with a white play triangle. */
 val YouTubeIcon: ImageVector = vector("YouTube") {
@@ -74,20 +73,26 @@ val FacebookIcon: ImageVector = vector("Facebook") {
 /** Pink camera outline with lens and dot (Instagram). */
 val InstagramIcon: ImageVector = vector("Instagram") {
     path(
-        pathData = PathParser().parsePathString(
-            "M7 5.5 H17 A1.5 1.5 0 0 1 18.5 7 V17 A1.5 1.5 0 0 1 17 18.5 " +
-                "H7 A1.5 1.5 0 0 1 5.5 17 V7 A1.5 1.5 0 0 1 7 5.5 Z"
-        ).toNodes(),
         stroke = SolidColor(Color(0xFFE1306C)),
         strokeLineWidth = 1.8f
-    )
+    ) {
+        addPathNodes(
+            PathParser().parsePathString(
+                "M7 5.5 H17 A1.5 1.5 0 0 1 18.5 7 V17 A1.5 1.5 0 0 1 17 18.5 " +
+                    "H7 A1.5 1.5 0 0 1 5.5 17 V7 A1.5 1.5 0 0 1 7 5.5 Z"
+            ).toNodes()
+        )
+    }
     path(
-        pathData = PathParser().parsePathString(
-            "M12 9 A3 3 0 1 1 12 15 A3 3 0 1 1 12 9 Z"
-        ).toNodes(),
         stroke = SolidColor(Color(0xFFE1306C)),
         strokeLineWidth = 1.8f
-    )
+    ) {
+        addPathNodes(
+            PathParser().parsePathString(
+                "M12 9 A3 3 0 1 1 12 15 A3 3 0 1 1 12 9 Z"
+            ).toNodes()
+        )
+    }
     simplePath(
         "M16.6 7.4 A0.9 0.9 0 1 1 16.6 9.2 A0.9 0.9 0 1 16.6 7.4 Z",
         Color(0xFFE1306C)

@@ -140,14 +140,17 @@ object MessagesApi {
         }
     }
 
-    /** Inbox: one row per person the user has chatted with, latest first. */
+    /** Inbox: one row per person the user has chatted with, latest first.
+     *  The 1000-row window covers every conversation (not just the most
+     *  recent few) — all conversations persist in public.messages and
+     *  every one of them must stay listed. */
     fun getConversations(accessToken: String, meId: String): List<Conversation> {
         val base = "${SupabaseAuth.restBaseUrl}/rest/v1/messages".toHttpUrl()
             .newBuilder()
             .addQueryParameter("or", "(sender_id.eq.$meId,receiver_id.eq.$meId)")
             .addQueryParameter("select", "*")
             .addQueryParameter("order", "created_at.desc")
-            .addQueryParameter("limit", "100")
+            .addQueryParameter("limit", "1000")
             .build()
         return try {
             client.newCall(request(accessToken, base.toString()).get().build())

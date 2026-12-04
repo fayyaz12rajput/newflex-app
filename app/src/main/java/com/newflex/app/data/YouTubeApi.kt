@@ -4,6 +4,7 @@ import android.content.Context
 import com.newflex.app.BuildConfig
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -441,7 +442,7 @@ object YouTubeApi {
         val key = "fullmovie_$tmdbId"
         val raw = when (result) {
             is FullMovieResult.Found -> try {
-                json.encodeToString(result)
+                json.encodeToString(FullMovieResult.Found.serializer(), result)
             } catch (_: Exception) {
                 return
             }
@@ -699,7 +700,7 @@ object YouTubeApi {
         val prefs = cachePrefs() ?: return
         try {
             prefs.edit()
-                .putString(key, json.encodeToString<List<ReleaseItem>>(items))
+                .putString(key, json.encodeToString(ListSerializer(ReleaseItem.serializer()), items))
                 .putLong("${key}_at", System.currentTimeMillis())
                 .apply()
         } catch (_: Exception) {
@@ -722,7 +723,7 @@ object YouTubeApi {
         val prefs = cachePrefs() ?: return
         try {
             prefs.edit()
-                .putString(key, json.encodeToString<List<MusicArtist>>(items))
+                .putString(key, json.encodeToString(ListSerializer(MusicArtist.serializer()), items))
                 .putLong("${key}_at", System.currentTimeMillis())
                 .apply()
         } catch (_: Exception) {
@@ -745,7 +746,7 @@ object YouTubeApi {
         val prefs = cachePrefs() ?: return
         try {
             prefs.edit()
-                .putString(key, json.encodeToString<List<YtChannel>>(items))
+                .putString(key, json.encodeToString(ListSerializer(YtChannel.serializer()), items))
                 .putLong("${key}_at", System.currentTimeMillis())
                 .apply()
         } catch (_: Exception) {

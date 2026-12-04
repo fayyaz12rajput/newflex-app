@@ -83,6 +83,7 @@ import com.newflex.app.data.ReviewDisplayItem
 import com.newflex.app.data.ReviewResult
 import com.newflex.app.data.ReviewsApi
 import com.newflex.app.data.SupabaseAuth
+import com.newflex.app.data.shortUserId
 import com.newflex.app.data.TmdbApi
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
@@ -339,6 +340,10 @@ fun AccountScreen(
                                 websiteUrl = website.trim()
                             )
                         )
+                        // Chat rows show the owner's Gmail — keep it in the
+                        // public row (best effort; the public profile page
+                        // never renders it).
+                        ProfilesApi.updateEmail(accessToken, user.id, user.email)
                     }
                 }
             }
@@ -529,14 +534,14 @@ fun AccountScreen(
                             model = avatarModel,
                             contentDescription = "Profile photo",
                             modifier = Modifier
-                                .size(72.dp)
+                                .size(80.dp)
                                 .clip(CircleShape),
                             contentScale = ContentScale.Crop
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(72.dp)
+                                .size(80.dp)
                                 .clip(CircleShape)
                                 .background(NewFlexViolet),
                             contentAlignment = Alignment.Center
@@ -555,8 +560,15 @@ fun AccountScreen(
                         Text(
                             text = user.name.ifBlank { "New Flex user" },
                             color = NewFlexWhite,
-                            fontSize = 18.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                        // YouTube-channel style @handle — the NF- unique ID.
+                        Text(
+                            text = "@" + shortUserId(user.id),
+                            color = NewFlexCyan,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                         Text(text = user.email, color = NewFlexMuted, fontSize = 13.sp)
                         Text(

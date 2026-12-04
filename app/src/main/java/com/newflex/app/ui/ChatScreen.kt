@@ -36,14 +36,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.newflex.app.data.ChatMessage
 import com.newflex.app.data.DEFAULT_GREETING
 import com.newflex.app.data.MessagesApi
 import com.newflex.app.data.ProfilesApi
-import com.newflex.app.data.shortUserId
+import com.newflex.app.data.PublicProfile
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
@@ -64,7 +67,9 @@ import kotlinx.coroutines.withContext
  * chat rows can only be inserted by their own sender.
  *
  * New messages are polled every 5 seconds while the chat is open
- * (no Realtime SDK in this app).
+ * (no Realtime SDK in this app). The header shows the other user's
+ * photo, name, Gmail, country and Online/Offline presence (green/red
+ * dot, from public.profiles.last_seen, refreshed about every 30 s).
  */
 @Composable
 fun ChatScreen(
@@ -76,6 +81,7 @@ fun ChatScreen(
     onBack: () -> Unit
 ) {
     var greeting by remember { mutableStateOf<String?>(null) }
+    var peerProfile by remember { mutableStateOf<PublicProfile?>(null) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var input by remember { mutableStateOf("") }
@@ -94,16 +100,26 @@ fun ChatScreen(
     }
 
     LaunchedEffect(otherUserId) {
-        val greet = withContext(Dispatchers.IO) {
-            ProfilesApi.getPublicProfile(accessToken, otherUserId)?.greeting
+        val prof = withContext(Dispatchers.IO) {
+            ProfilesApi.getPublicProfile(accessToken, otherUserId)
         }
-        greeting = greet?.ifBlank { null } ?: DEFAULT_GREETING
+        peerProfile = prof
+        greeting = prof?.greeting?.ifBlank { null } ?: DEFAULT_GREETING
         refreshMessages()
         loading = false
-        // Poll for new messages while the chat is open.
+        // Poll for new messages while the chat is open, and refresh the
+        // peer's profile (presence) about every 30 seconds.
+        var ticks = 0
         while (true) {
             delay(5000)
             refreshMessages()
+            ticks++
+            if (ticks % 6 == 0) {
+                val fresh = withContext(Dispatchers.IO) {
+                    ProfilesApi.getPublicProfile(accessToken, otherUserId)
+                }
+                if (fresh != null) peerProfile = fresh
+            }
         }
     }
 
@@ -150,18 +166,44 @@ fun ChatScreen(
                     tint = NewFlexWhite
                 )
             }
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(NewFlexViolet),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = otherUserName.firstOrNull()?.uppercase() ?: "?",
-                    color = NewFlexWhite,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+            val peer = peerProfile
+            val avatar = peer?.avatarUrl
+            val email = peer?.email
+            val country = peer?.country
+            val online = ProfilesApi.isOnline(peer?.lastSeen)
+            Box(modifier = Modifier.size(40.dp)) {
+                if (!avatar.isNullOrBlank()) {
+                    AsyncImage(
+                        model = avatar,
+                        contentDescription = "Profile photo",
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(NewFlexViolet),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = otherUserName.firstOrNull()?.uppercase() ?: "?",
+                            color = NewFlexWhite,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                // Presence dot on the photo: green = Online, red = Offline.
+                Box(
+                    modifier = Modifier
+                        .size(11.dp)
+                        .clip(CircleShape)
+                        .background(if (online) Color(0xFF25D366) else Color(0xFFE53935))
+                        .align(Alignment.BottomEnd)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -172,11 +214,28 @@ fun ChatScreen(
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = shortUserId(otherUserId),
-                    color = NewFlexMuted,
-                    fontSize = 12.sp
-                )
+                if (!email.isNullOrBlank()) {
+                    Text(
+                        text = email,
+                        color = NewFlexMuted,
+                        fontSize = 12.sp
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(if (online) Color(0xFF25D366) else Color(0xFFE53935))
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = (if (online) "Online" else "Offline") +
+                            (if (!country.isNullOrBlank()) " • $country" else ""),
+                        color = if (online) Color(0xFF25D366) else NewFlexMuted,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
 

@@ -185,13 +185,13 @@ fun PublicProfileScreen(
                         AsyncImage(
                             model = avatarModel,
                             contentDescription = "Profile photo",
-                            modifier = Modifier.size(72.dp).clip(CircleShape),
+                            modifier = Modifier.size(80.dp).clip(CircleShape),
                             contentScale = ContentScale.Crop
                         )
                     } else {
                         Box(
                             modifier = Modifier
-                                .size(72.dp)
+                                .size(80.dp)
                                 .clip(CircleShape)
                                 .background(NewFlexViolet),
                             contentAlignment = Alignment.Center
@@ -209,11 +209,12 @@ fun PublicProfileScreen(
                         Text(
                             text = displayName,
                             color = NewFlexWhite,
-                            fontSize = 18.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        // YouTube-channel style @handle — the NF- unique ID.
                         Text(
-                            text = shortUserId(userId),
+                            text = "@" + shortUserId(userId),
                             color = NewFlexCyan,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold

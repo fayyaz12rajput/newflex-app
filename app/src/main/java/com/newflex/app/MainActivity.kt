@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -64,6 +65,7 @@ import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.AuthResult
 import com.newflex.app.data.AuthSession
 import com.newflex.app.data.FlexUser
+import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
@@ -98,6 +100,7 @@ import com.newflex.app.ui.theme.NewFlexRed
 import com.newflex.app.ui.theme.NewFlexTheme
 import com.newflex.app.ui.theme.NewFlexWhite
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private data class BottomTab(
@@ -198,6 +201,26 @@ class MainActivity : ComponentActivity() {
                             AuthSession.clear(context)
                             authState = AuthState.Guest
                         }
+                    }
+                }
+
+                // Presence heartbeat (chat Online/Offline): while logged in
+                // and the app is in the foreground, stamp the public
+                // profile's last_seen every ~60 s — and once immediately on
+                // open/login. Guests have no profile row, so nothing runs
+                // for them. Best effort: a failed stamp just leaves the
+                // user Offline until the next tick.
+                val heartbeatState = authState as? AuthState.LoggedIn
+                LaunchedEffect(heartbeatState?.user?.id, heartbeatState?.accessToken) {
+                    val userId = heartbeatState?.user?.id ?: return@LaunchedEffect
+                    val token = heartbeatState.accessToken
+                    while (true) {
+                        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                            withContext(Dispatchers.IO) {
+                                ProfilesApi.touchLastSeen(token, userId)
+                            }
+                        }
+                        delay(60_000)
                     }
                 }
 
@@ -791,6 +814,7 @@ private fun MainNav(
                 )
             ) { entry ->
                 val key = entry.arguments?.getString("key") ?: ""
+                val playerLabel by viewModel.playerLabel.collectAsState()
                 YouTubePlayerScreen(
                     videoKey = key,
                     appLabel = playerLabel?.title ?: "",
