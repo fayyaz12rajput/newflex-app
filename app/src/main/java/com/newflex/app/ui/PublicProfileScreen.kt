@@ -45,7 +45,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.PublicProfile
-import com.newflex.app.data.ReviewHiding
+import com.newflex.app.data.ProfileHiding
 import com.newflex.app.data.shortUserId
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -59,7 +59,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * A user's PUBLIC profile inside the app — opened by tapping a
- * username in chat or anywhere a user is named.
+ * username anywhere a user is named.
  *
  * Shows ONLY: photo, name, unique ID, country, bio and social icons.
  * Phone and email are NEVER shown here (privacy) — they stay visible
@@ -73,7 +73,6 @@ fun PublicProfileScreen(
     meId: String?,
     onBack: () -> Unit,
     onOpenLink: (String) -> Unit,
-    onMessageClick: (String, String) -> Unit,
     onLoginClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -226,7 +225,7 @@ fun PublicProfileScreen(
             } else {
                 OutlinedButton(
                     onClick = {
-                        ReviewHiding.hideUser(context, userId)
+                        ProfileHiding.hideUser(context, userId)
                         reported = true
                     },
                     modifier = Modifier.fillMaxWidth()

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -51,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -65,7 +63,6 @@ import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.AuthResult
 import com.newflex.app.data.AuthSession
 import com.newflex.app.data.FlexUser
-import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
@@ -77,13 +74,11 @@ import com.newflex.app.ui.BannerAd
 import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
 import com.newflex.app.ui.ChannelScreen
-import com.newflex.app.ui.ChatScreen
 import com.newflex.app.ui.ConsentManager
 import com.newflex.app.ui.DetailScreen
 import com.newflex.app.ui.HomeScreen
 import com.newflex.app.ui.ImageViewerScreen
 import com.newflex.app.ui.InAppBrowserScreen
-import com.newflex.app.ui.InboxScreen
 import com.newflex.app.ui.NotificationsScreen
 import com.newflex.app.ui.PersonScreen
 import com.newflex.app.ui.PublicProfileScreen
@@ -99,7 +94,6 @@ import com.newflex.app.ui.theme.NewFlexRed
 import com.newflex.app.ui.theme.NewFlexTheme
 import com.newflex.app.ui.theme.NewFlexWhite
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 private data class BottomTab(
@@ -195,26 +189,6 @@ class MainActivity : ComponentActivity() {
                             AuthSession.clear(context)
                             authState = AuthState.Guest
                         }
-                    }
-                }
-
-                // Presence heartbeat (chat Online/Offline): while logged in
-                // and the app is in the foreground, stamp the public
-                // profile's last_seen every ~60 s — and once immediately on
-                // open/login. Guests have no profile row, so nothing runs
-                // for them. Best effort: a failed stamp just leaves the
-                // user Offline until the next tick.
-                val heartbeatState = authState as? AuthState.LoggedIn
-                LaunchedEffect(heartbeatState?.user?.id, heartbeatState?.accessToken) {
-                    val userId = heartbeatState?.user?.id ?: return@LaunchedEffect
-                    val token = heartbeatState.accessToken
-                    while (true) {
-                        if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                            withContext(Dispatchers.IO) {
-                                ProfilesApi.touchLastSeen(token, userId)
-                            }
-                        }
-                        delay(60_000)
                     }
                 }
 
@@ -397,21 +371,6 @@ private fun MainNav(
                                 )
                             }
                         }
-                        // Chat bubble: the 1:1 inbox. Guests are sent to
-                        // the login screen first (guests cannot chat).
-                        IconButton(onClick = {
-                            if (loggedIn) {
-                                navController.navigate("inbox")
-                            } else {
-                                navController.navigate("auth")
-                            }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Filled.ChatBubble,
-                                contentDescription = "Messages",
-                                tint = NewFlexWhite
-                            )
-                        }
                         IconButton(onClick = {
                             if (loggedIn) {
                                 navController.navigate("account")
@@ -529,28 +488,6 @@ private fun MainNav(
                     )
                 }
             }
-            composable("inbox") {
-                val state = authState as? AuthState.LoggedIn
-                if (state != null) {
-                    InboxScreen(
-                        accessToken = state.accessToken,
-                        meId = state.user.id,
-                        onBack = { navController.popBackStack() },
-                        onConversationClick = { peerId, peerName ->
-                            navController.navigate("chat/$peerId/${Uri.encode(peerName)}")
-                        }
-                    )
-                } else {
-                    AuthScreen(
-                        onAuthSuccess = onAuthSuccess,
-                        onContinueAsGuest = {
-                            if (!navController.popBackStack()) {
-                                navController.navigate("home")
-                            }
-                        }
-                    )
-                }
-            }
             composable(
                 "profile/{userId}",
                 arguments = listOf(
@@ -565,48 +502,8 @@ private fun MainNav(
                     meId = state?.user?.id,
                     onBack = { navController.popBackStack() },
                     onOpenLink = openVideoInApp,
-                    onMessageClick = { peerId, peerName ->
-                        // Guests can't chat — send them to log in first.
-                        if (state != null) {
-                            navController.navigate("chat/$peerId/${Uri.encode(peerName)}")
-                        } else {
-                            navController.navigate("auth")
-                        }
-                    },
                     onLoginClick = { navController.navigate("auth") }
                 )
-            }
-            composable(
-                "chat/{userId}/{userName}",
-                arguments = listOf(
-                    navArgument("userId") { type = NavType.StringType },
-                    navArgument("userName") { type = NavType.StringType }
-                )
-            ) { entry ->
-                val otherId = entry.arguments?.getString("userId") ?: ""
-                val otherName = entry.arguments?.getString("userName")?.let {
-                    Uri.decode(it)
-                } ?: ""
-                val state = authState as? AuthState.LoggedIn
-                if (state != null) {
-                    ChatScreen(
-                        otherUserId = otherId,
-                        otherUserName = otherName,
-                        accessToken = state.accessToken,
-                        meId = state.user.id,
-                        meName = state.user.name,
-                        onBack = { navController.popBackStack() }
-                    )
-                } else {
-                    AuthScreen(
-                        onAuthSuccess = onAuthSuccess,
-                        onContinueAsGuest = {
-                            if (!navController.popBackStack()) {
-                                navController.navigate("home")
-                            }
-                        }
-                    )
-                }
             }
             composable(
                 "webdl/{url}",

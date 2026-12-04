@@ -247,9 +247,10 @@ data class MusicArtist(
 )
 
 // ---------------------------------------------------------------------------
-// Public profile helpers (moved here from ReviewsApi.kt when the review
-// system was removed in v1.3 patch (11); reviews are gone, the profile
-// Report option is not)
+// Public profile helpers. The review system was removed in v1.3 patch
+// (11) and its stub file deleted in patch (12); the profile Report
+// option below is not a review — it only hides a reported profile
+// locally for this user.
 // ---------------------------------------------------------------------------
 
 /** Short public ID shown beside a username: "NF-" + first 8 of the UUID. */
@@ -261,7 +262,7 @@ fun shortUserId(userId: String): String =
  * a profile hides it for the current user on this device only — nothing
  * is deleted on the server.
  */
-object ReviewHiding {
+object ProfileHiding {
     private const val PREFS = "newflex_hidden"
     private const val KEY_USERS = "hidden_user_ids"
 

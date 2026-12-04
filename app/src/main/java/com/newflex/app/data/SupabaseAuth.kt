@@ -41,7 +41,7 @@ data class FlexUser(
     val bio: String = "",
     val tiktokUrl: String = "",
     val websiteUrl: String = "",
-    /** Chat greeting shown when a conversation starts (auto-reply). */
+    /** Profile greeting, stored on the account (chat was removed, so it is no longer shown anywhere). */
     val greeting: String = ""
 )
 
@@ -55,10 +55,10 @@ object SupabaseAuth {
     private const val SUPABASE_ANON_KEY =
         "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InB0cWFiamd3YWhjb212dmJmdGRrIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4NDkxNDksImV4cCI6MjExMTQyNTE0OX0.sJsnEDpWVgvKhXK839YztlqF6wLmU5TbaFktoZ2UiFQ"
 
-    /** The Supabase REST base URL (shared by the reviews API). */
+    /** The Supabase REST base URL (shared by the app's APIs). */
     val restBaseUrl: String get() = SUPABASE_URL
 
-    /** The public anon key (shared by the reviews API). */
+    /** The public anon key (shared by the app's APIs). */
     val anonKey: String get() = SUPABASE_ANON_KEY
 
     private val json = Json { ignoreUnknownKeys = true }
