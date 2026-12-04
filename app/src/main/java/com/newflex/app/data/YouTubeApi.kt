@@ -373,13 +373,22 @@ object YouTubeApi {
                 (firstWord == null || t.lowercase(Locale.US).contains(firstWord))
         }
         if (official.isEmpty()) return FullMovieResult.NotFound
-        // Prefer a candidate whose title carries the release year, then
-        // verify up to 5 in one batched videos.list call (1 unit).
-        val ordered = official.sortedByDescending { item ->
-            if (!year.isNullOrBlank() &&
-                item.snippet.title.contains(year, ignoreCase = true)
-            ) 1 else 0
-        }.take(5)
+        // Exact title match first: a candidate whose title contains the
+        // movie's full title (normalised) outranks everything else, then
+        // one carrying the release year. Only then the first verified
+        // candidate wins — a same-name different movie never jumps the
+        // queue. The link therefore always belongs to this movie's own
+        // detail page and never appears anywhere else.
+        val normalizedMovie = normalizeTitle(title)
+        val ordered = official.sortedWith(
+            compareByDescending<YtSearchItem> { item ->
+                normalizeTitle(item.snippet.title).contains(normalizedMovie)
+            }.thenByDescending { item ->
+                if (!year.isNullOrBlank() &&
+                    item.snippet.title.contains(year, ignoreCase = true)
+                ) 1 else 0
+            }
+        ).take(5)
         val ids = ordered.mapNotNull { it.id.videoId }
         if (ids.isEmpty()) return FullMovieResult.NotFound
         val verifyBody = get(
@@ -541,6 +550,13 @@ object YouTubeApi {
             t.contains("VEVO", ignoreCase = true) ||
             t.contains("Official", ignoreCase = true)
     }
+
+    /** Lowercase, letters/digits/spaces only — for exact-title matching. */
+    private fun normalizeTitle(text: String): String =
+        text.lowercase(Locale.US)
+            .replace("[^a-z0-9 ]".toRegex(), "")
+            .replace("\\s+".toRegex(), " ")
+            .trim()
 
     /** Per-device daily search budget (search.list = 100 units a call). */
     private fun trySpendSearch(): Boolean {

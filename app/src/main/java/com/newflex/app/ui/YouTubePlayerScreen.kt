@@ -53,22 +53,37 @@ private class PlayerFullscreenHandle {
 }
 
 /**
- * The app's own video player: every YouTube video — trailers AND songs —
- * plays HERE, inside New Flex, via an embedded YouTube IFrame player.
- * Nothing opens Chrome Custom Tabs to youtube.com, the YouTube app, or
- * any external browser. Videos still stream from YouTube (no downloading
- * or re-hosting); playback itself needs no API key.
+ * The app's own video player: every YouTube video — trailers, full
+ * movies AND songs — plays HERE, inside New Flex, via an embedded
+ * YouTube IFrame player (rel=0, modestbranding=1, playsinline=1: no
+ * related videos from other channels). Nothing opens Chrome Custom Tabs
+ * to youtube.com, the YouTube app, or any external browser. Videos still
+ * stream from YouTube (no downloading or re-hosting); playback itself
+ * needs no API key.
  *
- * The header above the player shows the video's title, channel, duration
- * and views from the YouTube Data API (videos.list, 1 unit). When the key
- * is not configured the player still works — only the header stays empty.
+ * The app shows its OWN label above the player: the movie/song name as
+ * listed in the app + "Trailer" / "Full Movie" / "Song" (passed in as
+ * [appLabel]/[appKind]; when the opener did not set one, the fetched
+ * video title is used). That label is plain text ABOVE the player —
+ * nothing is overlaid on, or covers, the player's own UI, and the
+ * player's title bar is never hidden (YouTube ToS). The uploader/channel
+ * name may still appear in the player's own overlay while paused; that
+ * is YouTube's UI and cannot be removed — the app's own label is what
+ * users read.
+ *
+ * The header under the player shows the channel, duration and views from
+ * the YouTube Data API (videos.list, 1 unit). When the key is not
+ * configured the player still works — only the header stays empty.
  * Full-screen works (WebChromeClient custom view); back first exits
  * full-screen, then leaves the screen.
  */
 @Composable
 fun YouTubePlayerScreen(
     videoKey: String,
-    onBack: () -> Unit
+    appLabel: String = "",
+    appKind: String = "",
+    onBack: () -> Unit,
+    onLeave: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -97,6 +112,12 @@ fun YouTubePlayerScreen(
         }
     }
 
+    // Leaving the player clears the app label so a later video opened
+    // without one never shows a stale label.
+    DisposableEffect(Unit) {
+        onDispose { onLeave() }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -116,7 +137,7 @@ fun YouTubePlayerScreen(
                 )
             }
             Text(
-                text = detail?.title ?: "Now Playing",
+                text = appLabel.ifBlank { detail?.title ?: "Now Playing" },
                 color = NewFlexWhite,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -140,7 +161,29 @@ fun YouTubePlayerScreen(
                 EmptyState("This video could not be played.")
             }
         } else {
-            // 16:9 player at the top; the IFrame embed autoplays.
+            // The app's own label directly above the player (never on it).
+            val labelTitle = appLabel.ifBlank { detail?.title ?: "" }
+            if (labelTitle.isNotBlank()) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Text(
+                        text = labelTitle,
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2
+                    )
+                    if (appKind.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = appKind,
+                            color = NewFlexCyan,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+            // 16:9 player; the IFrame embed autoplays.
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -200,17 +243,12 @@ fun YouTubePlayerScreen(
                     }
                 )
             }
-            // Metadata under the player.
+            // Metadata under the player (channel, views, duration).
+            // The title is NOT repeated here — the app label above the
+            // player already shows it.
             val d = detail
             if (d != null) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Text(
-                        text = d.title,
-                        color = NewFlexWhite,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = d.channelTitle,
                         color = NewFlexCyan,

@@ -152,6 +152,10 @@ class MainActivity : ComponentActivity() {
                 var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
                 var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
                 var updateBlocked by remember { mutableStateOf(false) }
+                // The app's own label above the in-app player (movie/song
+                // name + "Trailer" / "Full Movie" / "Song"), set by the
+                // screen that opened the player; cleared when leaving it.
+                val playerLabel by viewModel.playerLabel.collectAsState()
 
                 // In-app update check, on every app start. When a newer
                 // GitHub release is found, Home shows a prominent dialog
@@ -312,6 +316,8 @@ private fun MainNav(
             !youtubeKey.isNullOrBlank()
         ) {
             AdsManager.showInterstitial(activity) {
+                // App's own label above the player: song name + "Song".
+                viewModel.setPlayerLabel(item.title, "Song")
                 navController.navigate("player/$youtubeKey")
             }
         } else {
@@ -787,7 +793,10 @@ private fun MainNav(
                 val key = entry.arguments?.getString("key") ?: ""
                 YouTubePlayerScreen(
                     videoKey = key,
-                    onBack = { navController.popBackStack() }
+                    appLabel = playerLabel?.title ?: "",
+                    appKind = playerLabel?.kind ?: "",
+                    onBack = { navController.popBackStack() },
+                    onLeave = { viewModel.clearPlayerLabel() }
                 )
             }
             composable(

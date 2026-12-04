@@ -380,7 +380,14 @@ fun DetailScreen(
                 if (detail.trailer != null) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Button(
-                        onClick = { detail.trailer?.let { onTrailerClick(it) } },
+                        onClick = {
+                            detail.trailer?.let {
+                                // App's own label above the player: the
+                                // movie's name as listed here + "Trailer".
+                                viewModel.setPlayerLabel(item.title, "Trailer")
+                                onTrailerClick(it)
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
                     ) {
@@ -412,7 +419,12 @@ fun DetailScreen(
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
-                            onClick = { onWatchFullMovie(found.youtubeKey) },
+                            onClick = {
+                                // App's own label above the player: the
+                                // movie's name as listed here + "Full Movie".
+                                viewModel.setPlayerLabel(item.title, "Full Movie")
+                                onWatchFullMovie(found.youtubeKey)
+                            },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = NewFlexRed)
                         ) {
