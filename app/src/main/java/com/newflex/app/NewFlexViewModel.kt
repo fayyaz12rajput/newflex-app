@@ -216,7 +216,17 @@ class NewFlexViewModel : ViewModel() {
         viewModelScope.launch {
             _homeLoading.value = true
             _homeError.value = null
-            val data = withContext(Dispatchers.IO) {
+            // Two phases: the fast lists are awaited and published
+            // first, so the home paints at once, instead of sitting
+            // half-empty (e.g. only New Music, which loads fast from
+            // YouTube) while the slow sequential extra/genre fetches
+            // run — on a slow connection that is minutes of blank
+            // space below the sections that did load. The slow tasks
+            // keep running — they were already started — and are
+            // awaited in phase 2. StateFlow assignment is thread-safe,
+            // so publishing from here is fine; only the musicCache
+            // (a plain map) is touched back on the main thread below.
+            val albums = withContext(Dispatchers.IO) {
                 coroutineScope {
                     val moviesDef = async { TmdbApi.trendingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
                     val playingDef = async { TmdbApi.nowPlayingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
@@ -247,29 +257,41 @@ class NewFlexViewModel : ViewModel() {
                         rows
                     }
                     val peopleDef = async { TmdbApi.popularPeople().take(10) }
-                    HomeData(
-                        moviesDef.await(), playingDef.await(), comingDef.await(),
-                        tvDef.await(), albumsDef.await(), trailersDef.await(),
-                        extraDef.await(), genresDef.await(), peopleDef.await()
-                    )
+                    // Phase 1 — fast lists: publish these now.
+                    val first = moviesDef.await()
+                    val second = playingDef.await()
+                    val third = comingDef.await()
+                    val fourth = tvDef.await()
+                    val fifth = albumsDef.await()
+                    val sixth = trailersDef.await()
+                    _trendingMovies.value = first
+                    _nowPlaying.value = second
+                    _upcoming.value = third
+                    _trendingTv.value = fourth
+                    _newAlbums.value = fifth
+                    _trailers.value = sixth
+                    // The All Movies grid can already show the fast
+                    // lists (trending + now playing + upcoming); the
+                    // extra pages are added in phase 2.
+                    _allMovies.value = (first + second + third).distinctBy { it.id }
+                    if (!tmdbConfigured && first.isEmpty() && second.isEmpty()) {
+                        _homeError.value = "TMDB_API_KEY_MISSING"
+                    }
+                    // Phase 2 — slow lists: extra pages (8 sequential
+                    // calls), genre rows (8 sequential calls), people.
+                    val seventh = extraDef.await()
+                    val eighth = genresDef.await()
+                    val ninth = peopleDef.await()
+                    // 100 popular + 60 top rated + 20 trending + 20 now playing +
+                    // 20 upcoming = 220 max, deduplicated by movie id (200+ in practice).
+                    _allMovies.value = (seventh + first + second + third)
+                        .distinctBy { it.id }
+                    _homeGenres.value = eighth
+                    _topPeople.value = ninth
+                    fifth
                 }
             }
-            _trendingMovies.value = data.first
-            _nowPlaying.value = data.second
-            _upcoming.value = data.third
-            _trendingTv.value = data.fourth
-            _newAlbums.value = data.fifth
-            _trailers.value = data.sixth
-            data.fifth.forEach { musicCache[it.id] = it }
-            // 100 popular + 60 top rated + 20 trending + 20 now playing +
-            // 20 upcoming = 220 max, deduplicated by movie id (200+ in practice).
-            _allMovies.value = (data.seventh + data.first + data.second + data.third)
-                .distinctBy { it.id }
-            _homeGenres.value = data.eighth
-            _topPeople.value = data.ninth
-            if (!tmdbConfigured && data.first.isEmpty() && data.second.isEmpty()) {
-                _homeError.value = "TMDB_API_KEY_MISSING"
-            }
+            albums.forEach { musicCache[it.id] = it }
             _homeLoading.value = false
             loadTodayReleases()
         }
@@ -550,16 +572,5 @@ class NewFlexViewModel : ViewModel() {
         }
     }
 
-    private data class HomeData(
-        val first: List<ReleaseItem>,
-        val second: List<ReleaseItem>,
-        val third: List<ReleaseItem>,
-        val fourth: List<ReleaseItem>,
-        val fifth: List<ReleaseItem>,
-        val sixth: List<TrailerItem>,
-        val seventh: List<ReleaseItem>,
-        val eighth: List<Pair<String, List<ReleaseItem>>>,
-        val ninth: List<TmdbPerson>
-    )
 
 }
