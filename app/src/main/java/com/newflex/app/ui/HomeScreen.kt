@@ -373,6 +373,25 @@ fun HomeScreen(
                 )
             }
         }
+        // While the slow sections (All Movies extra pages, genre rows,
+        // Top 10 Stars) are still loading, say so at the bottom instead
+        // of leaving a dead empty area below the sections that already
+        // loaded (New Music loads fast from YouTube while the TMDB
+        // extra pages are still being fetched one after another).
+        if (loading) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    CircularProgressIndicator(color = NewFlexCyan)
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(text = "Loading more releases…", color = NewFlexMuted)
+                }
+            }
+        }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
