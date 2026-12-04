@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,10 +25,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,7 +41,6 @@ import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.MusicArtist
 import com.newflex.app.data.ReleaseItem
-import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -201,10 +205,11 @@ fun SongRow(item: ReleaseItem, onClick: () -> Unit) {
 
 @Composable
 fun TrailersScreen(
-    viewModel: NewFlexViewModel,
-    onTrailerClick: (TrailerItem) -> Unit
+    viewModel: NewFlexViewModel
 ) {
     val trailers by viewModel.trailers.collectAsState()
+    val activity = LocalContext.current as? Activity
+    var playingKey by remember { mutableStateOf<String?>(null) }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (!viewModel.tmdbConfigured) {
             item { ApiKeyNoticeCard() }
@@ -214,7 +219,19 @@ fun TrailersScreen(
         }
         items(trailers) { trailer ->
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                TrailerCard(item = trailer, onClick = { onTrailerClick(trailer) })
+                TrailerCard(
+                    item = trailer,
+                    onClick = {
+                        if (playingKey == trailer.youtubeKey) {
+                            playingKey = null
+                        } else {
+                            playInlineWithRewarded(activity) {
+                                playingKey = trailer.youtubeKey
+                            }
+                        }
+                    },
+                    isPlaying = trailer.youtubeKey == playingKey
+                )
             }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }

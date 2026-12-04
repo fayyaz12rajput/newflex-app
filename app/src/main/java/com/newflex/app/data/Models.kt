@@ -1,7 +1,9 @@
 package com.newflex.app.data
 
+import android.content.Context
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.util.Locale
 
 /** One release shown anywhere in the app, whatever its source. */
 @Serializable
@@ -243,3 +245,38 @@ data class MusicArtist(
     val imageUrl: String? = null,
     val followers: String = ""
 )
+
+// ---------------------------------------------------------------------------
+// Public profile helpers (moved here from ReviewsApi.kt when the review
+// system was removed in v1.3 patch (11); reviews are gone, the profile
+// Report option is not)
+// ---------------------------------------------------------------------------
+
+/** Short public ID shown beside a username: "NF-" + first 8 of the UUID. */
+fun shortUserId(userId: String): String =
+    "NF-" + userId.take(8).uppercase(Locale.US)
+
+/**
+ * Local-only hiding for the Report option on public profiles: reporting
+ * a profile hides it for the current user on this device only — nothing
+ * is deleted on the server.
+ */
+object ReviewHiding {
+    private const val PREFS = "newflex_hidden"
+    private const val KEY_USERS = "hidden_user_ids"
+
+    private fun prefs(context: Context) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    fun hiddenUserIds(context: Context): Set<String> =
+        prefs(context).getStringSet(KEY_USERS, emptySet()) ?: emptySet()
+
+    fun hideUser(context: Context, userId: String) {
+        val ids = hiddenUserIds(context).toMutableSet()
+        ids.add(userId)
+        prefs(context).edit().putStringSet(KEY_USERS, ids).apply()
+    }
+
+    fun isUserHidden(context: Context, userId: String): Boolean =
+        userId.isNotBlank() && hiddenUserIds(context).contains(userId)
+}

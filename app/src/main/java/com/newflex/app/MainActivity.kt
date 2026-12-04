@@ -70,13 +70,13 @@ import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
 import com.newflex.app.data.SupabaseAuth
-import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.AccountScreen
 import com.newflex.app.ui.AdsManager
 import com.newflex.app.ui.AuthScreen
 import com.newflex.app.ui.BannerAd
 import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
+import com.newflex.app.ui.ChannelScreen
 import com.newflex.app.ui.ChatScreen
 import com.newflex.app.ui.ConsentManager
 import com.newflex.app.ui.DetailScreen
@@ -90,7 +90,6 @@ import com.newflex.app.ui.PublicProfileScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
 import com.newflex.app.ui.UpdateLockScreen
-import com.newflex.app.ui.YouTubePlayerScreen
 import com.newflex.app.ui.openInCustomTab
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -155,11 +154,6 @@ class MainActivity : ComponentActivity() {
                 var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
                 var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
                 var updateBlocked by remember { mutableStateOf(false) }
-                // The app's own label above the in-app player (movie/song
-                // name + "Trailer" / "Full Movie" / "Song"), set by the
-                // screen that opened the player; cleared when leaving it.
-                val playerLabel by viewModel.playerLabel.collectAsState()
-
                 // In-app update check, on every app start. When a newer
                 // GitHub release is found, Home shows a prominent dialog
                 // (and the Account screen keeps its update section).
@@ -329,47 +323,22 @@ private fun MainNav(
     val todayCount by viewModel.todayCount.collectAsState()
     val loggedInUser = (authState as? AuthState.LoggedIn)?.user
 
-    // Interstitial before opening a detail; rewarded before the main trailer.
-    // If no ad is ready yet, the action happens immediately.
-    // Music items with a YouTube video id skip the detail screen entirely
-    // and play straight in the app's own YouTube player.
+    // Interstitial before opening a detail. If no ad is ready yet, the
+    // action happens immediately. Videos play inline where they are
+    // tapped (trailers in the detail screen, songs in the music lists
+    // and in the detail banner) — there is no separate player screen.
     val openDetail: (ReleaseItem) -> Unit = { item ->
-        val youtubeKey = item.youtubeKey
-        if ((item.kind == ReleaseKind.MUSIC_SONG || item.kind == ReleaseKind.MUSIC_ALBUM) &&
-            !youtubeKey.isNullOrBlank()
-        ) {
-            AdsManager.showInterstitial(activity) {
-                // App's own label above the player: song name + "Song".
-                viewModel.setPlayerLabel(item.title, "Song")
-                navController.navigate("player/$youtubeKey")
-            }
-        } else {
-            AdsManager.showInterstitial(activity) {
-                navController.navigate("detail/${item.kind.name}/${item.id}")
-            }
+        AdsManager.showInterstitial(activity) {
+            navController.navigate("detail/${item.kind.name}/${item.id}")
         }
     }
-    // Trailers play INSIDE the app in the embedded YouTube player — no
-    // Chrome Custom Tabs to youtube.com, no YouTube app, no external
-    // browser. (Rewarded ad first, same throttled gate as before.)
-    val openTrailer: (TrailerItem) -> Unit = { trailer ->
-        AdsManager.showRewarded(activity) {
-            navController.navigate("player/${trailer.youtubeKey}")
-        }
-    }
-    // Any other link: YouTube watch/shorts/embed links open in the app's
-    // own player; everything else (website pages, social profiles) opens
-    // in Chrome Custom Tabs, falling back to the in-app WebView. The
-    // profile's YouTube channel icon stays, but it opens in-app too.
+    // Any other link (website pages, social profiles) opens in Chrome
+    // Custom Tabs, falling back to the in-app WebView. YouTube videos
+    // never reach here — they play inline where they are tapped.
     val openVideoInApp: (String) -> Unit = { videoUrl ->
-        val youtubeKey = extractYouTubeKey(videoUrl)
-        if (youtubeKey != null) {
-            navController.navigate("player/$youtubeKey")
-        } else {
-            val opened = openInCustomTab(activity, videoUrl)
-            if (!opened) {
-                navController.navigate("web/${Uri.encode(videoUrl)}")
-            }
+        val opened = openInCustomTab(activity, videoUrl)
+        if (!opened) {
+            navController.navigate("web/${Uri.encode(videoUrl)}")
         }
     }
     val openPerson: (Int) -> Unit = { personId ->
@@ -542,9 +511,6 @@ private fun MainNav(
                             // local session and drop back to guest mode.
                             onLogout()
                         },
-                        onReviewClick = { kind, tmdbId ->
-                            navController.navigate("detail/${kind.name}/$tmdbId")
-                        },
                         onDownloadNewVersionClick = {
                             // "Download New Versions" in Settings: the
                             // website Download page in the in-app browser;
@@ -607,10 +573,7 @@ private fun MainNav(
                             navController.navigate("auth")
                         }
                     },
-                    onLoginClick = { navController.navigate("auth") },
-                    onReviewClick = { kind, tmdbId ->
-                        navController.navigate("detail/${kind.name}/$tmdbId")
-                    }
+                    onLoginClick = { navController.navigate("auth") }
                 )
             }
             composable(
@@ -679,7 +642,6 @@ private fun MainNav(
                 HomeScreen(
                     viewModel = viewModel,
                     onItemClick = openDetail,
-                    onTrailerClick = openTrailer,
                     onSeeAllTrailers = { navController.navigate("trailers") },
                     onMoviesTab = { navController.navigate("movies") },
                     onTvTab = { navController.navigate("tv") },
@@ -711,11 +673,19 @@ private fun MainNav(
                     viewModel = viewModel,
                     onItemClick = openDetail,
                     onArtistClick = { artist ->
-                        viewModel.search(artist.name)
-                        navController.navigate("search") {
-                            popUpTo("home") { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                        if (artist.id.startsWith("yt-artist-")) {
+                            // No real channel id for this artist (fallback
+                            // entry) — search their music instead.
+                            viewModel.search(artist.name)
+                            navController.navigate("search") {
+                                popUpTo("home") { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        } else {
+                            // Top Channels: tap a channel to open its page
+                            // in the app, with all its videos and songs.
+                            navController.navigate("channel/${artist.id}")
                         }
                     }
                 )
@@ -728,8 +698,7 @@ private fun MainNav(
             }
             composable("trailers") {
                 TrailersScreen(
-                    viewModel = viewModel,
-                    onTrailerClick = openTrailer
+                    viewModel = viewModel
                 )
             }
             composable(
@@ -751,31 +720,9 @@ private fun MainNav(
                     id = id,
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
-                    onTrailerClick = openTrailer,
                     onPersonClick = openPerson,
-                    onVideoClick = { video ->
-                        // Extra videos count towards the same throttled
-                        // rewarded gate as trailers (every 8th click).
-                        AdsManager.showRewarded(activity) {
-                            openVideoInApp("https://www.youtube.com/watch?v=${video.key}")
-                        }
-                    },
-                    onWatchFullMovie = { youtubeKey ->
-                        // Full movie plays straight in the app's own
-                        // YouTube player (stream only, no download).
-                        navController.navigate("player/$youtubeKey")
-                    },
                     onImageClick = { imageUrl ->
                         navController.navigate("image/${Uri.encode(imageUrl)}")
-                    },
-                    accessToken = (authState as? AuthState.LoggedIn)?.accessToken,
-                    userId = (authState as? AuthState.LoggedIn)?.user?.id,
-                    onLoginClick = { navController.navigate("auth") },
-                    userName = loggedInUser?.name ?: "",
-                    onReviewerClick = { reviewerId, _ ->
-                        // Tapping a reviewer's name/ID opens their public
-                        // profile (phone/email never shown there).
-                        navController.navigate("profile/$reviewerId")
                     }
                 )
             }
@@ -808,19 +755,15 @@ private fun MainNav(
                 )
             }
             composable(
-                "player/{key}",
+                "channel/{channelId}",
                 arguments = listOf(
-                    navArgument("key") { type = NavType.StringType }
+                    navArgument("channelId") { type = NavType.StringType }
                 )
             ) { entry ->
-                val key = entry.arguments?.getString("key") ?: ""
-                val playerLabel by viewModel.playerLabel.collectAsState()
-                YouTubePlayerScreen(
-                    videoKey = key,
-                    appLabel = playerLabel?.title ?: "",
-                    appKind = playerLabel?.kind ?: "",
-                    onBack = { navController.popBackStack() },
-                    onLeave = { viewModel.clearPlayerLabel() }
+                val channelId = entry.arguments?.getString("channelId") ?: ""
+                ChannelScreen(
+                    channelId = channelId,
+                    onBack = { navController.popBackStack() }
                 )
             }
             composable(
@@ -839,36 +782,6 @@ private fun MainNav(
                 )
             }
         }
-    }
-}
-
-/**
- * Extracts a YouTube video id from a watch / shorts / embed / youtu.be
- * URL, or null when the URL is not a YouTube video link. YouTube links
- * never leave the app: they open in the embedded player instead.
- */
-private fun extractYouTubeKey(url: String): String? {
-    return try {
-        val uri = Uri.parse(url.trim())
-        val host = uri.host?.lowercase() ?: return null
-        when {
-            host == "youtu.be" -> uri.path?.trimStart('/')?.takeIf { it.isNotBlank() }
-            host.endsWith("youtube.com") -> {
-                val path = uri.path ?: ""
-                when {
-                    path.startsWith("/watch") ->
-                        uri.getQueryParameter("v")?.takeIf { it.isNotBlank() }
-                    path.startsWith("/embed/") || path.startsWith("/shorts/") ->
-                        path.substringAfter("/").substringAfter("/")
-                            .substringBefore("/").substringBefore("?")
-                            .takeIf { it.isNotBlank() }
-                    else -> null
-                }
-            }
-            else -> null
-        }
-    } catch (_: Exception) {
-        null
     }
 }
 

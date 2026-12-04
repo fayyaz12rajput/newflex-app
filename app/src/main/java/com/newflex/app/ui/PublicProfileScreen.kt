@@ -1,7 +1,6 @@
 package com.newflex.app.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,8 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -48,15 +45,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.PublicProfile
-import com.newflex.app.data.ReleaseKind
-import com.newflex.app.data.ReviewDisplayItem
 import com.newflex.app.data.ReviewHiding
-import com.newflex.app.data.ReviewResult
-import com.newflex.app.data.ReviewsApi
-import com.newflex.app.data.TmdbApi
 import com.newflex.app.data.shortUserId
 import com.newflex.app.ui.theme.NewFlexCyan
-import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
 import com.newflex.app.ui.theme.NewFlexRed
@@ -68,13 +59,12 @@ import kotlinx.coroutines.withContext
 
 /**
  * A user's PUBLIC profile inside the app — opened by tapping a
- * reviewer's name/ID in a review or comment.
+ * username in chat or anywhere a user is named.
  *
- * Shows ONLY: photo, name, unique ID, country, bio, social icons,
- * review stats and their reviews. Phone and email are NEVER shown
- * here (privacy) — they stay visible only to the owner on their own
- * profile. Users who never saved a public profile fall back to the
- * name from their reviews plus a "profile not set up yet" note.
+ * Shows ONLY: photo, name, unique ID, country, bio and social icons.
+ * Phone and email are NEVER shown here (privacy) — they stay visible
+ * only to the owner on their own profile. Users who never saved a
+ * public profile get a "profile not set up yet" note.
  */
 @Composable
 fun PublicProfileScreen(
@@ -84,17 +74,14 @@ fun PublicProfileScreen(
     onBack: () -> Unit,
     onOpenLink: (String) -> Unit,
     onMessageClick: (String, String) -> Unit,
-    onLoginClick: () -> Unit,
-    onReviewClick: (ReleaseKind, Int) -> Unit
+    onLoginClick: () -> Unit
 ) {
     val context = LocalContext.current
     val loggedIn = accessToken != null
     val isOwn = meId != null && meId == userId
     var profile by remember { mutableStateOf<PublicProfile?>(null) }
     var profileMissing by remember { mutableStateOf(false) }
-    var reviews by remember { mutableStateOf<List<ReviewDisplayItem>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var fallbackName by remember { mutableStateOf("") }
     var reported by remember { mutableStateOf(false) }
 
     LaunchedEffect(userId) {
@@ -103,28 +90,6 @@ fun PublicProfileScreen(
         }
         profile = prof
         profileMissing = prof == null
-        val result = withContext(Dispatchers.IO) {
-            ReviewsApi.getMyReviews(accessToken ?: "", userId)
-        }
-        if (result is ReviewResult.Ok) {
-            fallbackName = result.value.firstOrNull()?.userName ?: ""
-            val items = withContext(Dispatchers.IO) {
-                result.value.map { review ->
-                    val detail = try {
-                        if (review.mediaType == "tv") TmdbApi.tvDetail(review.tmdbId)
-                        else TmdbApi.movieDetail(review.tmdbId)
-                    } catch (_: Exception) {
-                        null
-                    }
-                    ReviewDisplayItem(
-                        review = review,
-                        title = detail?.displayTitle ?: "Title #${review.tmdbId}",
-                        posterUrl = detail?.posterUrl()
-                    )
-                }
-            }
-            reviews = items
-        }
         loading = false
     }
 
@@ -136,12 +101,7 @@ fun PublicProfileScreen(
         }
     }
 
-    val displayName = profile?.name?.ifBlank { null }
-        ?: fallbackName.ifBlank { "New Flex user" }
-    val totalReviews = reviews.size
-    val averageRating = if (reviews.isEmpty()) 0.0
-    else reviews.sumOf { it.review.rating }.toDouble() / reviews.size
-    val totalComments = reviews.count { it.review.reviewText.isNotBlank() }
+    val displayName = profile?.name?.ifBlank { null } ?: "New Flex user"
 
     Column(
         modifier = Modifier
@@ -253,148 +213,6 @@ fun PublicProfileScreen(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
-        // Review stats (same three numbers as on the owner's own profile).
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ReviewStatBox(
-                label = "Reviews",
-                value = totalReviews.toString(),
-                modifier = Modifier.weight(1f)
-            )
-            ReviewStatBox(
-                label = "Avg. Rating",
-                value = String.format("%.1f", averageRating),
-                modifier = Modifier.weight(1f)
-            )
-            ReviewStatBox(
-                label = "Comments",
-                value = totalComments.toString(),
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (isOwn) {
-            Text(
-                text = "This is your public profile — this is how other users see it.",
-                color = NewFlexMuted,
-                fontSize = 13.sp
-            )
-        } else if (!loggedIn) {
-            OutlinedButton(
-                onClick = onLoginClick,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(text = "Log In to Message", color = NewFlexCyan, fontWeight = FontWeight.Bold)
-            }
-        } else {
-            Button(
-                onClick = { onMessageClick(userId, displayName) },
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-            ) {
-                Text(text = "Message", color = NewFlexWhite, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(
-            text = "Reviews",
-            color = NewFlexWhite,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Star ratings and reviews $displayName gave on movies and shows.",
-            color = NewFlexMuted,
-            fontSize = 13.sp
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        if (reviews.isEmpty()) {
-            Text(
-                text = "$displayName hasn't reviewed anything yet.",
-                color = NewFlexMuted,
-                fontSize = 14.sp
-            )
-        } else {
-            reviews.forEach { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            onReviewClick(
-                                if (item.review.mediaType == "tv") ReleaseKind.TV else ReleaseKind.MOVIE,
-                                item.review.tmdbId
-                            )
-                        }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (item.posterUrl != null) {
-                        AsyncImage(
-                            model = item.posterUrl,
-                            contentDescription = item.title,
-                            modifier = Modifier
-                                .size(48.dp, 72.dp)
-                                .clip(RoundedCornerShape(8.dp)),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp, 72.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(NewFlexNavyLight),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(text = "?", color = NewFlexMuted, fontSize = 18.sp)
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = item.title,
-                            color = NewFlexWhite,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                            for (star in 1..5) {
-                                Icon(
-                                    imageVector = if (star <= item.review.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                    contentDescription = null,
-                                    tint = if (star <= item.review.rating) NewFlexGold else NewFlexMuted,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        }
-                        if (item.review.reviewText.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = item.review.reviewText,
-                                color = NewFlexMuted,
-                                fontSize = 13.sp,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (item.review.updatedAt.isNotBlank()) {
-                            Text(
-                                text = item.review.updatedAt.take(10),
-                                color = NewFlexMuted,
-                                fontSize = 12.sp
-                            )
-                        }
-                    }
-                }
-            }
-        }
         Spacer(modifier = Modifier.height(24.dp))
 
         // Report this profile (local only — hides it for this user).

@@ -82,7 +82,16 @@ fun SectionHeader(title: String, subtitle: String? = null, onSeeAll: (() -> Unit
 }
 
 @Composable
-fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit) {
+fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) {
+    if (isPlaying && !item.youtubeKey.isNullOrBlank()) {
+        // Tapped: the poster itself becomes the player, in place.
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey!!,
+            appTitle = item.title,
+            modifier = Modifier.width(128.dp)
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .width(128.dp)
@@ -163,7 +172,11 @@ fun ReleaseRowSection(
     subtitle: String? = null,
     items: List<ReleaseItem>,
     onItemClick: (ReleaseItem) -> Unit,
-    onSeeAll: (() -> Unit)? = null
+    onSeeAll: (() -> Unit)? = null,
+    /** The youtubeKey currently playing inline in this row (music). */
+    playingKey: String? = null,
+    /** When set, taps on items with a youtubeKey play inline instead of opening the detail. */
+    onPlayClick: ((ReleaseItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     Column {
@@ -174,7 +187,12 @@ fun ReleaseRowSection(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp)
         ) {
             items(items) { item ->
-                ReleasePosterCard(item = item, onClick = { onItemClick(item) })
+                val playable = onPlayClick != null && !item.youtubeKey.isNullOrBlank()
+                ReleasePosterCard(
+                    item = item,
+                    onClick = { if (playable) onPlayClick!!(item) else onItemClick(item) },
+                    isPlaying = item.youtubeKey != null && item.youtubeKey == playingKey
+                )
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -182,7 +200,16 @@ fun ReleaseRowSection(
 }
 
 @Composable
-fun TrailerCard(item: TrailerItem, onClick: () -> Unit) {
+fun TrailerCard(item: TrailerItem, onClick: () -> Unit, isPlaying: Boolean = false) {
+    if (isPlaying) {
+        // Tapped: the card itself becomes the player, in place.
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey,
+            appTitle = item.title,
+            modifier = Modifier.fillMaxWidth()
+        )
+        return
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()

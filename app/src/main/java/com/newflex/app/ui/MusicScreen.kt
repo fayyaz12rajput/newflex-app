@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -22,10 +23,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,12 +48,14 @@ import com.newflex.app.ui.theme.NewFlexWhite
  * Music, YouTube only, in the YouTube Music home-page format — built
  * natively inside New Flex (NOT the YT Music app, NOT a youtube.com/music
  * WebView embed). Sections in YT Music home order: Quick Picks, Charts,
- * New Releases, Top Artists, then Moods & Genres (one horizontal row per
+ * New Releases, Top Channels, then Moods & Genres (one horizontal row per
  * genre). Every section is a stacked category section with a horizontal
  * scrolling row underneath — no chips, no single song list. All data comes
- * from the YouTube Data API (official artist channels); tapping a song or
- * an artist's song plays it inside the app via the embedded YouTube
- * player. No Spotify, iTunes or Apple Music anywhere. No big headline at
+ * from the YouTube Data API (official artist channels); tapping a song
+ * plays it right there, inline, in the embedded YouTube player
+ * (autoplay, YouTube-style controls); tapping a channel circle opens
+ * that artist's channel page inside the app, with all its videos and
+ * songs. No Spotify, iTunes or Apple Music anywhere. No big headline at
  * the top — the page starts directly with the first section.
  *
  * Limit: the YouTube Data API has no YT Music home / personalized-feed
@@ -69,6 +76,22 @@ fun MusicScreen(
     val artists by viewModel.musicArtists.collectAsState()
     val genreSections by viewModel.genreSections.collectAsState()
     val youtubeOn = viewModel.youtubeConfigured
+
+    // Inline player: tapping a song plays it right there, in place —
+    // the card/poster itself becomes the player (autoplay). Music is
+    // gated by the throttled interstitial, same as before.
+    val activity = LocalContext.current as? Activity
+    var playingKey by remember { mutableStateOf<String?>(null) }
+    val onPlaySong: (ReleaseItem) -> Unit = { item ->
+        val key = item.youtubeKey
+        if (key.isNullOrBlank()) {
+            onItemClick(item)
+        } else if (playingKey == key) {
+            playingKey = null
+        } else {
+            playInlineWithInterstitial(activity) { playingKey = key }
+        }
+    }
 
     val anythingShown = artists.isNotEmpty() || topSongs.isNotEmpty() ||
         newAlbums.isNotEmpty() || genreSections.any { it.second.isNotEmpty() }
@@ -96,7 +119,9 @@ fun MusicScreen(
             item {
                 QuickPicksSection(
                     items = topSongs.take(10),
-                    onItemClick = onItemClick
+                    onItemClick = onItemClick,
+                    playingKey = playingKey,
+                    onPlayClick = onPlaySong
                 )
             }
         }
@@ -106,7 +131,9 @@ fun MusicScreen(
                     title = "Charts",
                     subtitle = "Top music videos on YouTube right now",
                     items = topSongs,
-                    onItemClick = onItemClick
+                    onItemClick = onItemClick,
+                    playingKey = playingKey,
+                    onPlayClick = onPlaySong
                 )
             }
         }
@@ -116,7 +143,9 @@ fun MusicScreen(
                     title = "New Releases",
                     subtitle = "Fresh releases from top artists",
                     items = newAlbums,
-                    onItemClick = onItemClick
+                    onItemClick = onItemClick,
+                    playingKey = playingKey,
+                    onPlayClick = onPlaySong
                 )
             }
             item {
@@ -127,8 +156,8 @@ fun MusicScreen(
             item {
                 Column {
                     SectionHeader(
-                        title = "Top Artists",
-                        subtitle = "Official artists on YouTube — tap to search their music"
+                        title = "Top Channels",
+                        subtitle = "Official artist channels on YouTube — tap to open their channel"
                     )
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -163,7 +192,9 @@ fun MusicScreen(
                         title = genre,
                         subtitle = "Top $genre songs on YouTube",
                         items = songs,
-                        onItemClick = onItemClick
+                        onItemClick = onItemClick,
+                        playingKey = playingKey,
+                        onPlayClick = onPlaySong
                     )
                 }
             }
@@ -183,7 +214,9 @@ fun MusicScreen(
 @Composable
 private fun QuickPicksSection(
     items: List<ReleaseItem>,
-    onItemClick: (ReleaseItem) -> Unit
+    onItemClick: (ReleaseItem) -> Unit,
+    playingKey: String? = null,
+    onPlayClick: ((ReleaseItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
     Column {
@@ -197,7 +230,12 @@ private fun QuickPicksSection(
             contentPadding = PaddingValues(horizontal = 16.dp)
         ) {
             items(items) { item ->
-                QuickPickCard(item = item, onClick = { onItemClick(item) })
+                val playable = onPlayClick != null && !item.youtubeKey.isNullOrBlank()
+                QuickPickCard(
+                    item = item,
+                    onClick = { if (playable) onPlayClick!!(item) else onItemClick(item) },
+                    isPlaying = item.youtubeKey != null && item.youtubeKey == playingKey
+                )
             }
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -205,7 +243,16 @@ private fun QuickPicksSection(
 }
 
 @Composable
-private fun QuickPickCard(item: ReleaseItem, onClick: () -> Unit) {
+private fun QuickPickCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) {
+    if (isPlaying && !item.youtubeKey.isNullOrBlank()) {
+        // Tapped: the card itself becomes the player, in place.
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey!!,
+            appTitle = item.title,
+            modifier = Modifier.width(300.dp)
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .width(300.dp)

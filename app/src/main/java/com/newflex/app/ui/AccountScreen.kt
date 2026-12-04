@@ -30,8 +30,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,7 +50,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,16 +74,10 @@ import com.newflex.app.data.DEFAULT_GREETING
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.PublicProfile
-import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
-import com.newflex.app.data.ReviewDisplayItem
-import com.newflex.app.data.ReviewResult
-import com.newflex.app.data.ReviewsApi
 import com.newflex.app.data.SupabaseAuth
 import com.newflex.app.data.shortUserId
-import com.newflex.app.data.TmdbApi
 import com.newflex.app.ui.theme.NewFlexCyan
-import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
 import com.newflex.app.ui.theme.NewFlexRed
@@ -102,18 +93,14 @@ private const val SITE_DOWNLOAD_URL = "https://fayyaz12rajput.github.io/download
 private const val SITE_ABOUT_URL = "https://fayyaz12rajput.github.io/about.html"
 private const val SITE_PRIVACY_URL = "https://fayyaz12rajput.github.io/privacy-policy.html"
 
-/** Which review list the profile's stats detail view is showing. */
-private enum class ReviewsDetailMode { ALL, BY_RATING, COMMENTS }
-
 /**
  * My Account — the user's public profile (photo, name, country, phone,
- * email, bio, social icons and their reviews) as a VIEW, with an Edit
- * button that switches to edit mode and a Settings icon that opens the
- * Settings menu. The view shows ONLY the user's information, review
- * stats and reviews — Change Password, Privacy, Delete Account and
- * Log Out all live inside Settings, each row collapsed by default.
- * Social links show as brand icons only (no text names); tapping one
- * opens it inside the app.
+ * email, bio and social icons) as a VIEW, with an Edit button that
+ * switches to edit mode and a Settings icon that opens the Settings
+ * menu. The view shows ONLY the user's information — Change Password,
+ * Privacy, Delete Account and Log Out all live inside Settings, each
+ * row collapsed by default. Social links show as brand icons only
+ * (no text names); tapping one opens it inside the app.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -128,7 +115,6 @@ fun AccountScreen(
     updateBlocked: Boolean = false,
     onUpdateClick: () -> Unit = {},
     onAccountDeleted: () -> Unit = {},
-    onReviewClick: (ReleaseKind, Int) -> Unit = { _, _ -> },
     /** Opens the website's Download page in the in-app browser (APK download + install in-app). */
     onDownloadNewVersionClick: () -> Unit = {}
 ) {
@@ -161,45 +147,6 @@ fun AccountScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    // The user's reviews (shown on the profile view). Loads once when the
-    // screen opens; when reviews are unavailable the section stays hidden.
-    var myReviews by remember { mutableStateOf<List<ReviewDisplayItem>>(emptyList()) }
-    var reviewsLoading by remember { mutableStateOf(false) }
-    var reviewsAvailable by remember { mutableStateOf(false) }
-    var reviewsDetailMode by remember { mutableStateOf<ReviewsDetailMode?>(null) }
-    LaunchedEffect(user.id, accessToken) {
-        reviewsLoading = true
-        val result = withContext(Dispatchers.IO) {
-            ReviewsApi.getMyReviews(accessToken, user.id)
-        }
-        when (result) {
-            is ReviewResult.Ok -> {
-                val items = withContext(Dispatchers.IO) {
-                    result.value.map { review ->
-                        val detail = try {
-                            if (review.mediaType == "tv") TmdbApi.tvDetail(review.tmdbId)
-                            else TmdbApi.movieDetail(review.tmdbId)
-                        } catch (_: Exception) {
-                            null
-                        }
-                        ReviewDisplayItem(
-                            review = review,
-                            title = detail?.displayTitle ?: "Title #${review.tmdbId}",
-                            posterUrl = detail?.posterUrl()
-                        )
-                    }
-                }
-                myReviews = items
-                reviewsAvailable = true
-            }
-            else -> {
-                // Auth expired or reviews not set up — hide the section.
-                reviewsAvailable = false
-            }
-        }
-        reviewsLoading = false
-    }
 
     // Pick a photo from the gallery; it shows immediately and uploads
     // to Supabase Storage in the background.
@@ -382,10 +329,6 @@ fun AccountScreen(
         error = null
         deleting = true
         scope.launch {
-            // Best effort: remove the user's reviews first, then the account.
-            withContext(Dispatchers.IO) {
-                ReviewsApi.deleteMyReviews(accessToken, user.id)
-            }
             val deleteError = withContext(Dispatchers.IO) {
                 SupabaseAuth.deleteAccount(accessToken)
             }
@@ -411,7 +354,7 @@ fun AccountScreen(
             },
             text = {
                 Text(
-                    text = "This permanently deletes your account, profile and reviews, and signs you out. This cannot be undone.",
+                    text = "This permanently deletes your account and profile, and signs you out. This cannot be undone.",
                     color = NewFlexMuted
                 )
             },
@@ -437,18 +380,6 @@ fun AccountScreen(
                 }
             }
         )
-    }
-
-    // Review stats for the profile view.
-    val totalReviews = myReviews.size
-    val averageRating = if (myReviews.isEmpty()) 0.0
-    else myReviews.sumOf { it.review.rating }.toDouble() / myReviews.size
-    val totalComments = myReviews.count { it.review.reviewText.isNotBlank() }
-    val detailReviews = when (reviewsDetailMode) {
-        ReviewsDetailMode.ALL -> myReviews
-        ReviewsDetailMode.BY_RATING -> myReviews.sortedByDescending { it.review.rating }
-        ReviewsDetailMode.COMMENTS -> myReviews.filter { it.review.reviewText.isNotBlank() }
-        null -> emptyList()
     }
 
     Column(
@@ -835,102 +766,6 @@ fun AccountScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // ---- Review stats + My reviews (profile view only) ----
-        if (!editing && reviewsAvailable) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                ReviewStatBox(
-                    label = "Reviews",
-                    value = totalReviews.toString(),
-                    modifier = Modifier.weight(1f),
-                    onClick = { reviewsDetailMode = ReviewsDetailMode.ALL }
-                )
-                ReviewStatBox(
-                    label = "Avg. Rating",
-                    value = String.format("%.1f", averageRating),
-                    modifier = Modifier.weight(1f),
-                    onClick = { reviewsDetailMode = ReviewsDetailMode.BY_RATING }
-                )
-                ReviewStatBox(
-                    label = "Comments",
-                    value = totalComments.toString(),
-                    modifier = Modifier.weight(1f),
-                    onClick = { reviewsDetailMode = ReviewsDetailMode.COMMENTS }
-                )
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (reviewsDetailMode != null) {
-                // Tapped stat: the detailed list (per title, rating,
-                // review/comment, date).
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = when (reviewsDetailMode) {
-                            ReviewsDetailMode.ALL -> "Your Reviews"
-                            ReviewsDetailMode.BY_RATING -> "Your Reviews — by Rating"
-                            ReviewsDetailMode.COMMENTS -> "Your Comments"
-                            null -> "Your Reviews"
-                        },
-                        color = NewFlexWhite,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(onClick = { reviewsDetailMode = null }) {
-                        Text(text = "Back", color = NewFlexCyan, fontWeight = FontWeight.Bold)
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Tap a title to open it.",
-                    color = NewFlexMuted,
-                    fontSize = 13.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                if (detailReviews.isEmpty()) {
-                    Text(
-                        text = "Nothing here yet.",
-                        color = NewFlexMuted,
-                        fontSize = 14.sp
-                    )
-                } else {
-                    detailReviews.forEach { item ->
-                        ReviewListItem(item = item, onReviewClick = onReviewClick)
-                    }
-                }
-            } else {
-                Text(
-                    text = "My Reviews",
-                    color = NewFlexWhite,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Star ratings and reviews you gave on movies and shows.",
-                    color = NewFlexMuted,
-                    fontSize = 13.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                if (reviewsLoading) {
-                    CircularProgressIndicator(color = NewFlexCyan)
-                } else if (myReviews.isEmpty()) {
-                    Text(
-                        text = "You haven't reviewed anything yet. Open a movie or show and rate it.",
-                        color = NewFlexMuted,
-                        fontSize = 14.sp
-                    )
-                } else {
-                    myReviews.forEach { item ->
-                        ReviewListItem(item = item, onReviewClick = onReviewClick)
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
         Text(
             text = "Release Notifications",
             color = NewFlexWhite,
@@ -1024,120 +859,6 @@ fun AccountScreen(
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(16.dp))
-    }
-}
-
-/** One review row (poster, title, stars, text, date) — tap opens the title. */
-@Composable
-private fun ReviewListItem(
-    item: ReviewDisplayItem,
-    onReviewClick: (ReleaseKind, Int) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable {
-                onReviewClick(
-                    if (item.review.mediaType == "tv") ReleaseKind.TV else ReleaseKind.MOVIE,
-                    item.review.tmdbId
-                )
-            }
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (item.posterUrl != null) {
-            AsyncImage(
-                model = item.posterUrl,
-                contentDescription = item.title,
-                modifier = Modifier
-                    .size(48.dp, 72.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(48.dp, 72.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(NewFlexNavyLight),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(text = "?", color = NewFlexMuted, fontSize = 18.sp)
-            }
-        }
-        Spacer(modifier = Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = item.title,
-                color = NewFlexWhite,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                for (star in 1..5) {
-                    Icon(
-                        imageVector = if (star <= item.review.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
-                        contentDescription = null,
-                        tint = if (star <= item.review.rating) NewFlexGold else NewFlexMuted,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-            }
-            if (item.review.reviewText.isNotBlank()) {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = item.review.reviewText,
-                    color = NewFlexMuted,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (item.review.updatedAt.isNotBlank()) {
-                Text(
-                    text = item.review.updatedAt.take(10),
-                    color = NewFlexMuted,
-                    fontSize = 12.sp
-                )
-            }
-        }
-    }
-}
-
-/** One tappable review stat (Total Reviews / Avg. Rating / Comments). */
-@Composable
-fun ReviewStatBox(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onClick: (() -> Unit)? = null
-) {
-    val clickableModifier = if (onClick != null) {
-        Modifier.clickable { onClick() }
-    } else {
-        Modifier
-    }
-    Card(
-        modifier = modifier.then(clickableModifier),
-        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = value,
-                color = NewFlexWhite,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(text = label, color = NewFlexMuted, fontSize = 12.sp)
-        }
     }
 }
 
@@ -1256,12 +977,12 @@ private fun SettingsContent(
 
     SettingsRow(
         title = "Delete Account",
-        subtitle = "Permanently delete your account, profile and reviews.",
+        subtitle = "Permanently delete your account and profile.",
         expanded = settingsExpanded == "delete",
         onClick = { onExpand("delete") }
     ) {
         Text(
-            text = "This permanently deletes your account, profile and reviews, and signs you out. This cannot be undone.",
+            text = "This permanently deletes your account and profile, and signs you out. This cannot be undone.",
             color = NewFlexMuted,
             fontSize = 14.sp
         )
@@ -1282,7 +1003,7 @@ private fun SettingsContent(
         onClick = { onExpand("logout") }
     ) {
         Text(
-            text = "You will need to log in again to review, chat or see your profile.",
+            text = "You will need to log in again to chat or see your profile.",
             color = NewFlexMuted,
             fontSize = 14.sp
         )

@@ -200,26 +200,6 @@ class NewFlexViewModel : ViewModel() {
         }
     }
 
-    // ---- Player label (the app's own label above the in-app player) ----
-    /**
-     * The movie/song name as listed in the app + "Trailer" / "Full Movie"
-     * / "Song". Set right before navigating to the player; cleared when
-     * leaving it. The player screen shows this label ABOVE the player —
-     * never overlaid on the player's own UI (YouTube ToS).
-     */
-    data class PlayerLabel(val title: String, val kind: String)
-
-    private val _playerLabel = MutableStateFlow<PlayerLabel?>(null)
-    val playerLabel: StateFlow<PlayerLabel?> = _playerLabel.asStateFlow()
-
-    fun setPlayerLabel(title: String, kind: String) {
-        _playerLabel.value = PlayerLabel(title, kind)
-    }
-
-    fun clearPlayerLabel() {
-        _playerLabel.value = null
-    }
-
     // ---- Person profile ----
     private val _person = MutableStateFlow(PersonState())
     val person: StateFlow<PersonState> = _person.asStateFlow()

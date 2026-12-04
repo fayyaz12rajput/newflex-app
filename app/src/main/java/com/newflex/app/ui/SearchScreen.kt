@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,12 +19,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.ReleaseItem
+import com.newflex.app.data.ReleaseKind
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexWhite
@@ -38,6 +44,11 @@ fun SearchScreen(
     val query by viewModel.searchQuery.collectAsState()
     val results by viewModel.searchResults.collectAsState()
     val searching by viewModel.searching.collectAsState()
+
+    // Inline player: a tapped song plays right there, in place — the
+    // row itself becomes the player (autoplay).
+    val activity = LocalContext.current as? Activity
+    var playingKey by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -84,7 +95,28 @@ fun SearchScreen(
             }
         }
         items(results) { item ->
-            SongRow(item = item, onClick = { onItemClick(item) })
+            val key = item.youtubeKey
+            val isMusic = item.kind == ReleaseKind.MUSIC_SONG ||
+                item.kind == ReleaseKind.MUSIC_ALBUM
+            if (isMusic && !key.isNullOrBlank() && key == playingKey) {
+                InlineYouTubePlayer(
+                    videoKey = key,
+                    appTitle = item.title,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                SongRow(item = item, onClick = {
+                    if (isMusic && !key.isNullOrBlank()) {
+                        if (playingKey == key) {
+                            playingKey = null
+                        } else {
+                            playInlineWithInterstitial(activity) { playingKey = key }
+                        }
+                    } else {
+                        onItemClick(item)
+                    }
+                })
+            }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }

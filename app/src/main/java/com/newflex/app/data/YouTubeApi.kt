@@ -174,6 +174,24 @@ object YouTubeApi {
         }
     }
 
+    /** Channel detail for one id (1 unit, cached 24 h). */
+    fun getChannelDetail(channelId: String): YtChannel? =
+        getChannels(listOf(channelId)).firstOrNull()
+
+    /**
+     * A channel's uploads — ALL its videos, songs and audios, newest
+     * first (1 unit for the channel + 1 per 50-item page, up to 500
+     * videos). The uploads playlist belongs to this channel only, and
+     * every item is double-checked against the channel id — no video
+     * from any other channel may appear here.
+     */
+    fun getChannelUploads(channelId: String, max: Int = 500): List<ReleaseItem> {
+        val uploads = getChannelDetail(channelId)
+            ?.contentDetails?.relatedPlaylists?.uploads
+            ?: return emptyList()
+        return uploadsVideos(uploads, max).filter { it.youtubeChannelId == channelId }
+    }
+
     /** ISO 8601 duration ("PT1H2M3S") -> seconds (0 when unparseable). */
     fun parseDurationSeconds(iso: String?): Long {
         if (iso.isNullOrBlank()) return 0
@@ -501,20 +519,34 @@ object YouTubeApi {
         return items
     }
 
-    /** Newest videos from one channel's uploads playlist (1 unit). */
+    /**
+     * Newest videos from one channel's uploads playlist — pages through
+     * the playlist (1 unit per 50-item page) until [max] videos are
+     * collected or the playlist ends, so a channel opens FULLY. The
+     * uploads playlist belongs to one channel only; nothing from any
+     * other channel can appear in it.
+     */
     private fun uploadsVideos(playlistId: String, max: Int): List<ReleaseItem> {
-        val body = get(
-            "/playlistItems",
-            "part" to "snippet,contentDetails",
-            "playlistId" to playlistId,
-            "maxResults" to max.toString()
-        ) ?: return emptyList()
-        return try {
-            json.decodeFromString<YtPlaylistItemsResponse>(body).items
-                .mapNotNull { it.toReleaseItem() }
-        } catch (_: Exception) {
-            emptyList()
+        val all = mutableListOf<ReleaseItem>()
+        var pageToken: String? = null
+        while (all.size < max) {
+            val params = mutableListOf(
+                "part" to "snippet,contentDetails",
+                "playlistId" to playlistId,
+                "maxResults" to minOf(50, max - all.size).toString()
+            )
+            if (pageToken != null) params += "pageToken" to pageToken
+            val body = get("/playlistItems", *params.toTypedArray()) ?: break
+            val response = try {
+                json.decodeFromString<YtPlaylistItemsResponse>(body)
+            } catch (_: Exception) {
+                break
+            }
+            all += response.items.mapNotNull { it.toReleaseItem() }
+            pageToken = response.nextPageToken
+            if (pageToken.isNullOrBlank()) break
         }
+        return all
     }
 
     // ------------------------------------------------------------------
@@ -874,7 +906,10 @@ data class YtPlaylistItem(
 )
 
 @Serializable
-data class YtPlaylistItemsResponse(val items: List<YtPlaylistItem> = emptyList())
+data class YtPlaylistItemsResponse(
+    val items: List<YtPlaylistItem> = emptyList(),
+    @SerialName("nextPageToken") val nextPageToken: String? = null
+)
 
 @Serializable
 data class YtSearchId(

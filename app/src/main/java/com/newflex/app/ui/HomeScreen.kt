@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -33,7 +35,6 @@ import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.AppUpdateInfo
 import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.ReleaseItem
-import com.newflex.app.data.TrailerItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
@@ -54,7 +55,6 @@ private var updateWarningDismissedThisStart = false
 fun HomeScreen(
     viewModel: NewFlexViewModel,
     onItemClick: (ReleaseItem) -> Unit,
-    onTrailerClick: (TrailerItem) -> Unit,
     onSeeAllTrailers: () -> Unit,
     onMoviesTab: () -> Unit,
     onTvTab: () -> Unit,
@@ -75,6 +75,12 @@ fun HomeScreen(
     val homeGenres by viewModel.homeGenres.collectAsState()
     val topPeople by viewModel.topPeople.collectAsState()
     val tmdbConfigured = viewModel.tmdbConfigured
+
+    // Inline players: a tapped trailer / song plays right there, in
+    // place — the card itself becomes the player (autoplay).
+    val activity = LocalContext.current as? Activity
+    var trailerPlayingKey by remember { mutableStateOf<String?>(null) }
+    var musicPlayingKey by remember { mutableStateOf<String?>(null) }
 
     // Prominent update dialog on Home: when a newer version is found the
     // app warns on EVERY app start while the update is pending (forced
@@ -272,7 +278,19 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         trailers.take(3).forEach { trailer ->
-                            TrailerCard(item = trailer, onClick = { onTrailerClick(trailer) })
+                            TrailerCard(
+                                item = trailer,
+                                onClick = {
+                                    if (trailerPlayingKey == trailer.youtubeKey) {
+                                        trailerPlayingKey = null
+                                    } else {
+                                        playInlineWithRewarded(activity) {
+                                            trailerPlayingKey = trailer.youtubeKey
+                                        }
+                                    }
+                                },
+                                isPlaying = trailer.youtubeKey == trailerPlayingKey
+                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -299,7 +317,18 @@ fun HomeScreen(
                     subtitle = "Fresh releases on YouTube",
                     items = newAlbums,
                     onItemClick = onItemClick,
-                    onSeeAll = onMusicTab
+                    onSeeAll = onMusicTab,
+                    playingKey = musicPlayingKey,
+                    onPlayClick = { item ->
+                        val key = item.youtubeKey
+                        if (key.isNullOrBlank()) {
+                            onItemClick(item)
+                        } else if (musicPlayingKey == key) {
+                            musicPlayingKey = null
+                        } else {
+                            playInlineWithInterstitial(activity) { musicPlayingKey = key }
+                        }
+                    }
                 )
             }
         }

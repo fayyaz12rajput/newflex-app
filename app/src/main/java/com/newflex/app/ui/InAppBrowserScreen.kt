@@ -37,9 +37,10 @@ import com.newflex.app.ui.theme.NewFlexWhite
 
 /**
  * Opens any link inside the app — nothing leaves New Flex.
- * YouTube videos do NOT load here: they play in the app's own embedded
- * player (ui/YouTubePlayerScreen.kt). Any other link (e.g. a social
- * profile or a website page) loads in this in-app WebView.
+ * YouTube videos do NOT load here: they play inline, in place, in the
+ * app's own embedded IFrame player (ui/YouTubePlayerScreen.kt). Any
+ * other link (e.g. a social profile or a website page) loads in this
+ * in-app WebView.
  * Full-screen video is supported; back first exits full-screen,
  * then goes back in page history, then leaves the screen.
  *
