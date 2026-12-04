@@ -70,7 +70,6 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.BuildConfig
 import com.newflex.app.data.AppUpdateInfo
-import com.newflex.app.data.DEFAULT_GREETING
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.PublicProfile
@@ -135,7 +134,6 @@ fun AccountScreen(
     var instagram by remember(user) { mutableStateOf(user.instagramUrl) }
     var tiktok by remember(user) { mutableStateOf(user.tiktokUrl) }
     var website by remember(user) { mutableStateOf(user.websiteUrl) }
-    var greeting by remember(user) { mutableStateOf(user.greeting) }
     var phone by remember(user) { mutableStateOf(user.phone) }
     var bio by remember(user) { mutableStateOf(user.bio) }
     var notificationsOn by remember { mutableStateOf(ReleaseNotifications.isEnabled(context)) }
@@ -249,7 +247,7 @@ fun AccountScreen(
                     bio = bio,
                     tiktokUrl = tiktok,
                     websiteUrl = website,
-                    greeting = greeting
+                    greeting = user.greeting
                 )
             }
             busy = false
@@ -262,7 +260,7 @@ fun AccountScreen(
                     instagramUrl = instagram.trim(),
                     phone = phone.trim(), bio = bio.trim(),
                     tiktokUrl = tiktok.trim(), websiteUrl = website.trim(),
-                    greeting = greeting.trim()
+                    greeting = user.greeting
                 )
                 onProfileUpdated(updated)
                 editing = false
@@ -279,7 +277,7 @@ fun AccountScreen(
                                 country = country,
                                 bio = bio.trim(),
                                 avatarUrl = avatarUrl,
-                                greeting = greeting.trim().ifBlank { DEFAULT_GREETING },
+                                greeting = user.greeting,
                                 youtubeUrl = youtube.trim(),
                                 facebookUrl = facebook.trim(),
                                 instagramUrl = instagram.trim(),
@@ -287,10 +285,6 @@ fun AccountScreen(
                                 websiteUrl = website.trim()
                             )
                         )
-                        // Chat rows show the owner's Gmail — keep it in the
-                        // public row (best effort; the public profile page
-                        // never renders it).
-                        ProfilesApi.updateEmail(accessToken, user.id, user.email)
                     }
                 }
             }
@@ -656,23 +650,6 @@ fun AccountScreen(
                 colors = fieldColors
             )
             Spacer(modifier = Modifier.height(12.dp))
-            OutlinedTextField(
-                value = greeting,
-                onValueChange = { if (it.length <= 200) greeting = it; error = null; info = null },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(text = "Chat greeting (optional)") },
-                placeholder = { Text(text = DEFAULT_GREETING, color = NewFlexMuted) },
-                minLines = 2,
-                maxLines = 3,
-                colors = fieldColors
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Shown automatically when someone starts a chat with you.",
-                color = NewFlexMuted,
-                fontSize = 12.sp
-            )
-            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = "My channels (optional)",
                 color = NewFlexWhite,
@@ -1003,7 +980,7 @@ private fun SettingsContent(
         onClick = { onExpand("logout") }
     ) {
         Text(
-            text = "You will need to log in again to chat or see your profile.",
+            text = "You will need to log in again to see your profile.",
             color = NewFlexMuted,
             fontSize = 14.sp
         )

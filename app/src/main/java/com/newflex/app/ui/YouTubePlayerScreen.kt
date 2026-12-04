@@ -158,6 +158,9 @@ fun InlineYouTubePlayer(
     var playerReady by remember { mutableStateOf(false) }
     var bridgeContacted by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
+    // Player error code from the IFrame API (100 gone, 101/150 embedding
+    // not allowed) — null when the failure came from elsewhere.
+    var playerErrorCode by remember { mutableStateOf<Int?>(null) }
     var reloadNonce by remember { mutableStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
     // App-side handle on the player: the app drives play / pause / stop
@@ -167,12 +170,24 @@ fun InlineYouTubePlayer(
     var isPlaying by remember { mutableStateOf(false) }
     val fullscreenHandle = remember { PlayerFullscreenHandle() }
 
+    // If the Data API says this video cannot be embedded, do not
+    // show a dead player: fail with the same 150 code the IFrame
+    // player reports for "embedding not allowed". Unknown (no API
+    // key) still plays.
+    LaunchedEffect(detail) {
+        if (detail?.embeddable == false && !playerReady && !isPlaying) {
+            playerErrorCode = 150
+            loadFailed = true
+        }
+    }
+
     // Metadata for the info row below the player — best effort only,
     // never gates playback.
     LaunchedEffect(videoKey) {
         playerReady = false
         bridgeContacted = false
         loadFailed = false
+        playerErrorCode = null
         isPlaying = false
         detail = null
         if (videoKey.isBlank()) return@LaunchedEffect
@@ -248,9 +263,10 @@ fun InlineYouTubePlayer(
                                             playerReady = true
                                         }
                                     },
-                                    onError = { _ ->
+                                    onError = { code ->
                                         post {
                                             bridgeContacted = true
+                                            playerErrorCode = code
                                             loadFailed = true
                                         }
                                     },
@@ -278,7 +294,11 @@ fun InlineYouTubePlayer(
                                     request: WebResourceRequest?,
                                     error: WebResourceError?
                                 ) {
-                                    if (request?.isForMainFrame == true) {
+                                    // Only fail here if the player never
+                                    // started: a late main-frame error must
+                                    // not kill a video that is already
+                                    // playing (e.g. a consent page reload).
+                                    if (request?.isForMainFrame == true && !bridgeContacted && !playerReady) {
                                         loadFailed = true
                                     }
                                 }
@@ -299,8 +319,12 @@ fun InlineYouTubePlayer(
                                     // can never open a YouTube page here.
                                     if (request?.isForMainFrame == false) return false
                                     val url = request?.url?.toString() ?: return true
+                                    // YouTube's consent interstitial loads
+                                    // on the main frame in some regions —
+                                    // blocking it stalls the embed.
                                     return !(url.startsWith("https://www.youtube.com/embed/") ||
                                         url.startsWith("https://www.youtube-nocookie.com/embed/") ||
+                                        url.startsWith("https://consent.youtube.com/") ||
                                         url == "about:blank" ||
                                         url.startsWith("data:"))
                                 }
@@ -379,26 +403,37 @@ fun InlineYouTubePlayer(
                 )
             }
             if (loadFailed) {
+                // Permanent failures (video gone, embedding not allowed)
+                // cannot be fixed by retrying the same video.
+                val errorMessage = when (playerErrorCode) {
+                    100 -> "This video is no longer available."
+                    101, 150 -> "This video can't be played inside the app — its owner doesn't allow embedding."
+                    else -> "Couldn't load this video."
+                }
+                val retryable = playerErrorCode == null || (playerErrorCode != 100 && playerErrorCode != 101 && playerErrorCode != 150)
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Couldn't load this video.",
+                        text = errorMessage,
                         color = NewFlexWhite,
                         fontSize = 14.sp
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Button(
-                        onClick = {
-                            loadFailed = false
-                            playerReady = false
-                            bridgeContacted = false
-                            reloadNonce++
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-                    ) {
-                        Text(text = "Retry", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+                    if (retryable) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Button(
+                            onClick = {
+                                loadFailed = false
+                                playerReady = false
+                                bridgeContacted = false
+                                playerErrorCode = null
+                                reloadNonce++
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+                        ) {
+                            Text(text = "Retry", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -572,7 +607,7 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "        if (event.data === 0) { event.target.stopVideo(); }" +
         "        if (event.data === 1 || event.data === 3) { videoLoaded = true; }" +
         "        if (event.data === 5) { event.target.playVideo(); }" +
-        "        if (event.data === -1 && !videoLoaded) { videoLoaded = true; event.target.loadVideoById('$safeKey'); }" +
+        "        if (event.data === -1 && !videoLoaded) { videoLoaded = true; event.target.loadVideoById('$safeKey'); event.target.playVideo(); }" +
         "      }," +
         "      onError: function(event) {" +
         "        if (window.NewFlexPlayer) { window.NewFlexPlayer.onPlayerError(event.data); }" +

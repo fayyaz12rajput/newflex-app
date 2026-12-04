@@ -155,7 +155,7 @@ object YouTubeApi {
         if (videoId.isBlank()) return null
         val body = get(
             "/videos",
-            "part" to "snippet,contentDetails,statistics",
+            "part" to "snippet,contentDetails,statistics,status",
             "id" to videoId
         ) ?: return null
         return try {
@@ -167,7 +167,8 @@ object YouTubeApi {
                 thumbnailUrl = bestThumb(video.snippet.thumbnails),
                 durationText = parseDuration(video.contentDetails?.duration),
                 viewCountText = formatViews(video.statistics?.viewCount),
-                publishedAt = video.snippet.publishedAt.take(10)
+                publishedAt = video.snippet.publishedAt.take(10),
+                embeddable = video.status?.embeddable
             )
         } catch (_: Exception) {
             null
@@ -812,7 +813,9 @@ data class YouTubeVideoDetail(
     val thumbnailUrl: String?,
     val durationText: String,
     val viewCountText: String,
-    val publishedAt: String
+    val publishedAt: String,
+    /** Null when the status part was not returned (no API key): unknown — play anyway. */
+    val embeddable: Boolean? = null
 )
 
 // ---------------------------------------------------------------------------
