@@ -30,7 +30,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,6 +44,15 @@ import com.newflex.app.ui.theme.NewFlexNavyLight
 import com.newflex.app.ui.theme.NewFlexRed
 import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
+
+/**
+ * Session-only "Later" flag for the Home update warning: set when the
+ * user dismisses the dialog, reset when the app process restarts — so
+ * the warning shows again on the next app start while an update is
+ * pending. (The old per-version SharedPreferences dismiss is gone;
+ * the warning must not be silenced for a whole release.)
+ */
+private var updateWarningDismissedThisStart = false
 
 @Composable
 fun HomeScreen(
@@ -73,18 +81,20 @@ fun HomeScreen(
     val tmdbConfigured = viewModel.tmdbConfigured
 
     // Prominent update dialog on Home: when a newer version is found the
-    // app checks on start and asks right here. "Later" dismisses it for
-    // this version (the Account screen still shows the update card).
-    val context = LocalContext.current
+    // app warns on EVERY app start while the update is pending (forced
+    // update). "Later" hides it only for this app start — it is NOT
+    // remembered across starts; the next cold start shows it again.
+    // 14 days after the new release was published the old version locks
+    // instead (see AppUpdater.isPastGrace / UpdateLockScreen), so the
+    // dialog also shows how many grace days are left.
     var updateDismissed by remember(updateInfo?.version) {
-        mutableStateOf(
-            updateInfo?.let { AppUpdater.isUpdateDismissed(context, it.version) } ?: true
-        )
+        mutableStateOf(updateWarningDismissedThisStart)
     }
+    val graceDays = updateInfo?.let { AppUpdater.graceDaysLeft(it) }
     if (updateInfo != null && !updateDismissed) {
         AlertDialog(
             onDismissRequest = {
-                AppUpdater.dismissUpdate(context, updateInfo.version)
+                updateWarningDismissedThisStart = true
                 updateDismissed = true
             },
             title = {
@@ -96,7 +106,13 @@ fun HomeScreen(
             },
             text = {
                 Text(
-                    text = "Download it now — no need to uninstall first, your account and data stay as they are.",
+                    text = "Download it now — no need to uninstall first, your account and data stay as they are." +
+                        if (graceDays != null) {
+                            " Please update within $graceDays day${if (graceDays == 1L) "" else "s"} — " +
+                                "after that this old version stops working until you update."
+                        } else {
+                            ""
+                        },
                     color = NewFlexMuted
                 )
             },
@@ -113,7 +129,7 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = {
-                    AppUpdater.dismissUpdate(context, updateInfo.version)
+                    updateWarningDismissedThisStart = true
                     updateDismissed = true
                 }) {
                     Text(text = "Later", color = NewFlexCyan)
@@ -144,6 +160,15 @@ fun HomeScreen(
                             color = NewFlexMuted,
                             fontSize = 13.sp
                         )
+                        if (graceDays != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Please update within $graceDays day${if (graceDays == 1L) "" else "s"} — " +
+                                    "after that this old version stops working until you update.",
+                                color = NewFlexRed,
+                                fontSize = 13.sp
+                            )
+                        }
                         if (updateBlocked) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(

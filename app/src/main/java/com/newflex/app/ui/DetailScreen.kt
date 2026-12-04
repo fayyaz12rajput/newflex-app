@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,10 +56,14 @@ import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.ProviderInfo
 import com.newflex.app.data.ReleaseKind
+import com.newflex.app.data.ReviewHiding
 import com.newflex.app.data.ReviewResult
+import com.newflex.app.data.ReviewRow
 import com.newflex.app.data.ReviewsApi
 import com.newflex.app.data.TmdbVideo
 import com.newflex.app.data.TrailerItem
+import com.newflex.app.data.UserReview
+import com.newflex.app.data.shortUserId
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -82,19 +88,35 @@ fun DetailScreen(
     /** Null when browsing as a guest — reviews need an account. */
     accessToken: String? = null,
     userId: String? = null,
-    onLoginClick: () -> Unit = {}
+    onLoginClick: () -> Unit = {},
+    /** Display name stored with the review (shown publicly). */
+    userName: String = "",
+    /** Opens a reviewer's public profile. */
+    onReviewerClick: (String, String) -> Unit = { _, _ -> }
 ) {
+    val context = LocalContext.current
     val detail by viewModel.detail.collectAsState()
     val scope = rememberCoroutineScope()
 
     // The user's own rating/review on this title (movies & TV only).
+    // Reviews are FINAL: once submitted, the form never re-opens and the
+    // submitted review shows read-only — it cannot be edited or deleted.
     var myRating by remember { mutableStateOf(0) }
     var myReviewText by remember { mutableStateOf("") }
+    var myReview by remember { mutableStateOf<UserReview?>(null) }
+    var reviewSubmitted by remember { mutableStateOf(false) }
     var reviewNote by remember { mutableStateOf<String?>(null) }
     var reviewSaving by remember { mutableStateOf(false) }
     var reviewLoaded by remember { mutableStateOf(false) }
     val loggedIn = accessToken != null && !userId.isNullOrBlank()
     val tmdbId = id.toIntOrNull()
+
+    // Everyone's reviews on this title (public list under the form).
+    var publicReviews by remember { mutableStateOf<List<ReviewRow>>(emptyList()) }
+    var publicLoaded by remember { mutableStateOf(false) }
+    var publicError by remember { mutableStateOf<String?>(null) }
+    var hiddenIds by remember { mutableStateOf(setOf<String>()) }
+    var reportNote by remember { mutableStateOf(false) }
 
     LaunchedEffect(kind, id) {
         viewModel.loadDetail(kind, id)
@@ -120,6 +142,8 @@ fun DetailScreen(
                 result.value?.let { review ->
                     myRating = review.rating
                     myReviewText = review.reviewText
+                    myReview = review
+                    reviewSubmitted = true
                 }
                 reviewLoaded = true
             }
@@ -136,6 +160,43 @@ fun DetailScreen(
         }
     }
 
+    // Load the public reviews for this title (guests read with the anon key).
+    LaunchedEffect(kind, id) {
+        publicLoaded = false
+        publicError = null
+        hiddenIds = ReviewHiding.hiddenReviewIds(context)
+        if (tmdbId == null ||
+            (kind != ReleaseKind.MOVIE && kind != ReleaseKind.TV)
+        ) {
+            publicLoaded = true
+            return@LaunchedEffect
+        }
+        val result = withContext(Dispatchers.IO) {
+            ReviewsApi.getReviewsForTitle(
+                accessToken ?: "", tmdbId,
+                if (kind == ReleaseKind.TV) "tv" else "movie"
+            )
+        }
+        when (result) {
+            is ReviewResult.Ok -> {
+                publicReviews = result.value
+                publicLoaded = true
+            }
+            is ReviewResult.AuthExpired -> {
+                publicLoaded = true
+            }
+            is ReviewResult.Error -> {
+                publicError = result.message
+                publicLoaded = true
+            }
+        }
+    }
+
+    // Reviews this user reported are hidden locally (nothing is deleted).
+    val visiblePublicReviews = publicReviews.filter { row ->
+        row.id !in hiddenIds && !ReviewHiding.isUserHidden(context, row.userId)
+    }
+
     fun saveReview() {
         if (!loggedIn || tmdbId == null) return
         if (myRating !in 1..5) {
@@ -149,12 +210,17 @@ fun DetailScreen(
                 ReviewsApi.saveReview(
                     accessToken ?: "", userId ?: "", tmdbId,
                     if (kind == ReleaseKind.TV) "tv" else "movie",
-                    myRating, myReviewText
+                    myRating, myReviewText, userName
                 )
             }
             reviewSaving = false
             when (result) {
-                is ReviewResult.Ok -> reviewNote = "Your review is saved — it shows on your profile."
+                is ReviewResult.Ok -> {
+                    myReview = result.value
+                    reviewSubmitted = true
+                    reviewNote = "Your review is saved — it shows on your profile. " +
+                        "Reviews can't be edited after posting."
+                }
                 is ReviewResult.AuthExpired -> reviewNote = "Your session expired. Please log in again to review."
                 is ReviewResult.Error -> reviewNote = result.message
             }
@@ -307,8 +373,9 @@ fun DetailScreen(
                     }
                 }
                 // Rate & review: 1–5 stars + optional text, stored in
-                // Supabase (one review per user per title, update allowed).
-                // Movies & TV only; guests are asked to log in first.
+                // Supabase. One review per user per title, and it is
+                // FINAL — once submitted it shows read-only and the form
+                // never re-opens. Movies & TV only; guests log in first.
                 if (kind == ReleaseKind.MOVIE || kind == ReleaseKind.TV) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
@@ -330,6 +397,49 @@ fun DetailScreen(
                         }
                     } else if (!reviewLoaded) {
                         CircularProgressIndicator(color = NewFlexCyan)
+                    } else if (reviewSubmitted && myReview != null) {
+                        // Submitted review — read-only, final.
+                        val submitted = myReview!!
+                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                            for (star in 1..5) {
+                                Icon(
+                                    imageVector = if (star <= submitted.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                    contentDescription = null,
+                                    tint = if (star <= submitted.rating) NewFlexGold else NewFlexMuted,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+                        }
+                        if (submitted.reviewText.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = submitted.reviewText,
+                                color = NewFlexWhite,
+                                fontSize = 14.sp
+                            )
+                        }
+                        if (submitted.updatedAt.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = submitted.updatedAt.take(10),
+                                color = NewFlexMuted,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "Your review is final — it can't be edited or removed.",
+                            color = NewFlexMuted,
+                            fontSize = 13.sp
+                        )
+                        if (reviewNote != null) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = reviewNote ?: "",
+                                color = NewFlexMuted,
+                                fontSize = 13.sp
+                            )
+                        }
                     } else {
                         Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                             for (star in 1..5) {
@@ -386,7 +496,113 @@ fun DetailScreen(
                             )
                         }
                     }
+                    // Public reviews for this title — newest first, with
+                    // the reviewer's name + unique ID (tap opens their
+                    // public profile) and a Report option (hides it for
+                    // this user only — nothing is deleted).
+                    Spacer(modifier = Modifier.height(20.dp))
+                    Text(
+                        text = "Reviews",
+                        color = NewFlexWhite,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    if (!publicLoaded) {
+                        CircularProgressIndicator(
+                            color = NewFlexCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    } else if (publicError != null) {
+                        Text(
+                            text = publicError ?: "",
+                            color = NewFlexMuted,
+                            fontSize = 13.sp
+                        )
+                    } else if (visiblePublicReviews.isEmpty()) {
+                        Text(
+                            text = "No reviews yet — be the first to rate this title.",
+                            color = NewFlexMuted,
+                            fontSize = 14.sp
+                        )
+                    } else {
+                        visiblePublicReviews.forEach { row ->
+                            val reviewerName = row.userName.ifBlank { "New Flex user" }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = reviewerName,
+                                        color = NewFlexWhite,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            onReviewerClick(row.userId, reviewerName)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = shortUserId(row.userId),
+                                        color = NewFlexCyan,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.clickable {
+                                            onReviewerClick(row.userId, reviewerName)
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    TextButton(
+                                        onClick = {
+                                            ReviewHiding.hideReview(context, row.id)
+                                            hiddenIds = ReviewHiding.hiddenReviewIds(context)
+                                            reportNote = true
+                                        }
+                                    ) {
+                                        Text(text = "Report", color = NewFlexMuted, fontSize = 12.sp)
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    for (star in 1..5) {
+                                        Icon(
+                                            imageVector = if (star <= row.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                            contentDescription = null,
+                                            tint = if (star <= row.rating) NewFlexGold else NewFlexMuted,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                if (row.reviewText.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = row.reviewText,
+                                        color = NewFlexMuted,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                                if (row.createdAt.isNotBlank()) {
+                                    Text(
+                                        text = row.createdAt.take(10),
+                                        color = NewFlexMuted,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                        if (reportNote) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "Thanks for reporting. This review is hidden for you.",
+                                color = NewFlexCyan,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
                 }
+
                 // Costing: budget and box-office revenue.
                 if (detail.budget > 0 || detail.revenue > 0) {
                     Spacer(modifier = Modifier.height(20.dp))

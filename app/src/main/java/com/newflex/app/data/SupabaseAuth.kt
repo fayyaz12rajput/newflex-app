@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit
 /**
  * A New Flex user. Profile fields live in Supabase user_metadata
  * (name, country, phone, bio, avatar_url, youtube_url, facebook_url,
- * instagram_url). Email is the account identity and cannot be changed
- * from the app.
+ * instagram_url, tiktok_url, website_url, greeting). Email is the
+ * account identity and cannot be changed from the app.
  */
 data class FlexUser(
     val email: String,
@@ -38,7 +38,11 @@ data class FlexUser(
     val facebookUrl: String = "",
     val instagramUrl: String = "",
     val phone: String = "",
-    val bio: String = ""
+    val bio: String = "",
+    val tiktokUrl: String = "",
+    val websiteUrl: String = "",
+    /** Chat greeting shown when a conversation starts (auto-reply). */
+    val greeting: String = ""
 )
 
 sealed class AuthResult {
@@ -95,11 +99,15 @@ object SupabaseAuth {
             val instagramUrl = meta?.get("instagram_url")?.jsonPrimitive?.content ?: ""
             val phone = meta?.get("phone")?.jsonPrimitive?.content ?: ""
             val bio = meta?.get("bio")?.jsonPrimitive?.content ?: ""
+            val tiktokUrl = meta?.get("tiktok_url")?.jsonPrimitive?.content ?: ""
+            val websiteUrl = meta?.get("website_url")?.jsonPrimitive?.content ?: ""
+            val greeting = meta?.get("greeting")?.jsonPrimitive?.content ?: ""
             FlexUser(
                 email = email, country = country, name = name, id = id,
                 avatarUrl = avatarUrl, youtubeUrl = youtubeUrl,
                 facebookUrl = facebookUrl, instagramUrl = instagramUrl,
-                phone = phone, bio = bio
+                phone = phone, bio = bio, tiktokUrl = tiktokUrl,
+                websiteUrl = websiteUrl, greeting = greeting
             )
         } catch (_: Exception) {
             null
@@ -299,10 +307,13 @@ object SupabaseAuth {
         facebookUrl: String = "",
         instagramUrl: String = "",
         phone: String = "",
-        bio: String = ""
+        bio: String = "",
+        tiktokUrl: String = "",
+        websiteUrl: String = "",
+        greeting: String = ""
     ): String? {
         val clean: (String) -> String = { it.trim().replace("\"", "").replace("\\", "") }
-        val payload = "{\"data\":{\"name\":\"" + clean(name) + "\",\"country\":\"" + clean(country) + "\",\"avatar_url\":\"" + clean(avatarUrl) + "\",\"youtube_url\":\"" + clean(youtubeUrl) + "\",\"facebook_url\":\"" + clean(facebookUrl) + "\",\"instagram_url\":\"" + clean(instagramUrl) + "\",\"phone\":\"" + clean(phone) + "\",\"bio\":\"" + clean(bio) + "\"}}"
+        val payload = "{\"data\":{\"name\":\"" + clean(name) + "\",\"country\":\"" + clean(country) + "\",\"avatar_url\":\"" + clean(avatarUrl) + "\",\"youtube_url\":\"" + clean(youtubeUrl) + "\",\"facebook_url\":\"" + clean(facebookUrl) + "\",\"instagram_url\":\"" + clean(instagramUrl) + "\",\"phone\":\"" + clean(phone) + "\",\"bio\":\"" + clean(bio) + "\",\"tiktok_url\":\"" + clean(tiktokUrl) + "\",\"website_url\":\"" + clean(websiteUrl) + "\",\"greeting\":\"" + clean(greeting) + "\"}}"
         val request = userRequest(accessToken, "/auth/v1/user")
             .put(payload.toRequestBody(jsonMedia))
             .build()
@@ -397,6 +408,9 @@ object AuthSession {
     private const val KEY_INSTAGRAM = "instagram_url"
     private const val KEY_PHONE = "phone"
     private const val KEY_BIO = "bio"
+    private const val KEY_TIKTOK = "tiktok_url"
+    private const val KEY_WEBSITE = "website_url"
+    private const val KEY_GREETING = "greeting"
 
     data class SavedSession(
         val accessToken: String,
@@ -418,6 +432,9 @@ object AuthSession {
             .putString(KEY_INSTAGRAM, user.instagramUrl)
             .putString(KEY_PHONE, user.phone)
             .putString(KEY_BIO, user.bio)
+            .putString(KEY_TIKTOK, user.tiktokUrl)
+            .putString(KEY_WEBSITE, user.websiteUrl)
+            .putString(KEY_GREETING, user.greeting)
             .apply()
     }
 
@@ -433,6 +450,9 @@ object AuthSession {
             .putString(KEY_INSTAGRAM, user.instagramUrl)
             .putString(KEY_PHONE, user.phone)
             .putString(KEY_BIO, user.bio)
+            .putString(KEY_TIKTOK, user.tiktokUrl)
+            .putString(KEY_WEBSITE, user.websiteUrl)
+            .putString(KEY_GREETING, user.greeting)
             .apply()
     }
 

@@ -26,6 +26,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.AlertDialog
@@ -69,7 +73,10 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.BuildConfig
 import com.newflex.app.data.AppUpdateInfo
+import com.newflex.app.data.DEFAULT_GREETING
 import com.newflex.app.data.FlexUser
+import com.newflex.app.data.ProfilesApi
+import com.newflex.app.data.PublicProfile
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
 import com.newflex.app.data.ReviewDisplayItem
@@ -88,12 +95,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Website pages (also used from Settings — always the latest variant). */
+private const val SITE_HOME_URL = "https://fayyaz12rajput.github.io/"
+private const val SITE_DOWNLOAD_URL = "https://fayyaz12rajput.github.io/download.html"
+private const val SITE_ABOUT_URL = "https://fayyaz12rajput.github.io/about.html"
+private const val SITE_PRIVACY_URL = "https://fayyaz12rajput.github.io/privacy-policy.html"
+
+/** Which review list the profile's stats detail view is showing. */
+private enum class ReviewsDetailMode { ALL, BY_RATING, COMMENTS }
+
 /**
  * My Account — the user's public profile (photo, name, country, phone,
- * email, bio, social links and their reviews) as a VIEW, with an Edit
- * button that switches to edit mode. Also: release notifications, app
- * update, change password, privacy settings (ad consent), account
- * deletion, and log out.
+ * email, bio, social icons and their reviews) as a VIEW, with an Edit
+ * button that switches to edit mode and a Settings icon that opens the
+ * Settings menu. The view shows ONLY the user's information, review
+ * stats and reviews — Change Password, Privacy, Delete Account and
+ * Log Out all live inside Settings, each row collapsed by default.
+ * Social links show as brand icons only (no text names); tapping one
+ * opens it inside the app.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,12 +127,16 @@ fun AccountScreen(
     updateBlocked: Boolean = false,
     onUpdateClick: () -> Unit = {},
     onAccountDeleted: () -> Unit = {},
-    onReviewClick: (ReleaseKind, Int) -> Unit = { _, _ -> }
+    onReviewClick: (ReleaseKind, Int) -> Unit = { _, _ -> },
+    /** Opens the website's Download page in the in-app browser (APK download + install in-app). */
+    onDownloadNewVersionClick: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
     // Edit fields are re-initialised whenever the saved user changes.
     var editing by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var settingsExpanded by remember { mutableStateOf<String?>(null) }
     var name by remember(user) { mutableStateOf(user.name) }
     var country by remember(user) { mutableStateOf(user.country) }
     var countryExpanded by remember { mutableStateOf(false) }
@@ -123,6 +146,9 @@ fun AccountScreen(
     var youtube by remember(user) { mutableStateOf(user.youtubeUrl) }
     var facebook by remember(user) { mutableStateOf(user.facebookUrl) }
     var instagram by remember(user) { mutableStateOf(user.instagramUrl) }
+    var tiktok by remember(user) { mutableStateOf(user.tiktokUrl) }
+    var website by remember(user) { mutableStateOf(user.websiteUrl) }
+    var greeting by remember(user) { mutableStateOf(user.greeting) }
     var phone by remember(user) { mutableStateOf(user.phone) }
     var bio by remember(user) { mutableStateOf(user.bio) }
     var notificationsOn by remember { mutableStateOf(ReleaseNotifications.isEnabled(context)) }
@@ -140,6 +166,7 @@ fun AccountScreen(
     var myReviews by remember { mutableStateOf<List<ReviewDisplayItem>>(emptyList()) }
     var reviewsLoading by remember { mutableStateOf(false) }
     var reviewsAvailable by remember { mutableStateOf(false) }
+    var reviewsDetailMode by remember { mutableStateOf<ReviewsDetailMode?>(null) }
     LaunchedEffect(user.id, accessToken) {
         reviewsLoading = true
         val result = withContext(Dispatchers.IO) {
@@ -244,14 +271,6 @@ fun AccountScreen(
         }
     }
 
-    fun openSocial(raw: String) {
-        val url = raw.trim()
-        if (url.isBlank()) return
-        val full = if (url.startsWith("http://") || url.startsWith("https://")) url
-            else "https://$url"
-        onOpenLink(full)
-    }
-
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedTextColor = NewFlexWhite,
         unfocusedTextColor = NewFlexWhite,
@@ -279,7 +298,10 @@ fun AccountScreen(
                     facebookUrl = facebook,
                     instagramUrl = instagram,
                     phone = phone,
-                    bio = bio
+                    bio = bio,
+                    tiktokUrl = tiktok,
+                    websiteUrl = website,
+                    greeting = greeting
                 )
             }
             busy = false
@@ -290,11 +312,30 @@ fun AccountScreen(
                     name = name.trim(), country = country, avatarUrl = avatarUrl,
                     youtubeUrl = youtube.trim(), facebookUrl = facebook.trim(),
                     instagramUrl = instagram.trim(),
-                    phone = phone.trim(), bio = bio.trim()
+                    phone = phone.trim(), bio = bio.trim(),
+                    tiktokUrl = tiktok.trim(), websiteUrl = website.trim(),
+                    greeting = greeting.trim()
                 )
                 onProfileUpdated(updated)
                 editing = false
                 info = "Your profile has been updated."
+                // Keep the PUBLIC profile in step: other users see this row.
+                // Best effort — a failure here does not undo the save.
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        ProfilesApi.upsertPublicProfile(
+                            accessToken,
+                            PublicProfile(
+                                userId = user.id,
+                                name = name.trim(),
+                                country = country,
+                                bio = bio.trim(),
+                                avatarUrl = avatarUrl,
+                                greeting = greeting.trim().ifBlank { DEFAULT_GREETING }
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -322,6 +363,7 @@ fun AccountScreen(
                 info = "Your password has been changed."
                 newPassword = ""
                 confirmPassword = ""
+                settingsExpanded = null
             }
         }
     }
@@ -387,6 +429,18 @@ fun AccountScreen(
         )
     }
 
+    // Review stats for the profile view.
+    val totalReviews = myReviews.size
+    val averageRating = if (myReviews.isEmpty()) 0.0
+    else myReviews.sumOf { it.review.rating }.toDouble() / myReviews.size
+    val totalComments = myReviews.count { it.review.reviewText.isNotBlank() }
+    val detailReviews = when (reviewsDetailMode) {
+        ReviewsDetailMode.ALL -> myReviews
+        ReviewsDetailMode.BY_RATING -> myReviews.sortedByDescending { it.review.rating }
+        ReviewsDetailMode.COMMENTS -> myReviews.filter { it.review.reviewText.isNotBlank() }
+        null -> emptyList()
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -394,7 +448,14 @@ fun AccountScreen(
             .padding(horizontal = 20.dp, vertical = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = {
+                if (showSettings) {
+                    showSettings = false
+                    settingsExpanded = null
+                } else {
+                    onBack()
+                }
+            }) {
                 Icon(
                     imageVector = Icons.Filled.ArrowBack,
                     contentDescription = "Back",
@@ -402,19 +463,52 @@ fun AccountScreen(
                 )
             }
             Text(
-                text = "My Account",
+                text = if (showSettings) "Settings" else "My Account",
                 color = NewFlexWhite,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold
             )
-            if (!editing) {
+            if (!editing && !showSettings) {
                 Spacer(modifier = Modifier.weight(1f))
                 OutlinedButton(onClick = { editing = true }) {
                     Text(text = "Edit", color = NewFlexCyan, fontWeight = FontWeight.Bold)
                 }
+                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Settings",
+                        tint = NewFlexWhite
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(12.dp))
+
+        if (showSettings) {
+            SettingsContent(
+                settingsExpanded = settingsExpanded,
+                onExpand = { key ->
+                    settingsExpanded = if (settingsExpanded == key) null else key
+                },
+                newPassword = newPassword,
+                onNewPasswordChange = { newPassword = it; error = null; info = null },
+                confirmPassword = confirmPassword,
+                onConfirmPasswordChange = { confirmPassword = it; error = null; info = null },
+                onChangePassword = { doChangePassword() },
+                busy = busy,
+                error = error,
+                info = info,
+                onPrivacyPolicyClick = { onOpenLink(SITE_PRIVACY_URL) },
+                onPrivacySettingsClick = { activity?.let { ConsentManager.showPrivacyOptions(it) } },
+                onDeleteClick = { showDeleteDialog = true },
+                onLogoutClick = onLogout,
+                onHomeClick = { onOpenLink(SITE_HOME_URL) },
+                onDownloadClick = onDownloadNewVersionClick,
+                onAboutClick = { onOpenLink(SITE_ABOUT_URL) }
+            )
+            return@Column
+        }
 
         // ---- Public profile (view) ----
         Card(
@@ -474,45 +568,16 @@ fun AccountScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(text = user.bio, color = NewFlexWhite, fontSize = 14.sp)
                 }
-                if (user.youtubeUrl.isNotBlank() || user.facebookUrl.isNotBlank() ||
-                    user.instagramUrl.isNotBlank()
-                ) {
+                val socials = listOf(
+                    SocialPlatform.YOUTUBE to user.youtubeUrl,
+                    SocialPlatform.FACEBOOK to user.facebookUrl,
+                    SocialPlatform.INSTAGRAM to user.instagramUrl,
+                    SocialPlatform.TIKTOK to user.tiktokUrl,
+                    SocialPlatform.WEBSITE to user.websiteUrl
+                )
+                if (socials.any { it.second.isNotBlank() }) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    Text(text = "My channels", color = NewFlexMuted, fontSize = 13.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    if (user.youtubeUrl.isNotBlank()) {
-                        Text(
-                            text = "YouTube: ${user.youtubeUrl}",
-                            color = NewFlexCyan,
-                            fontSize = 14.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { openSocial(user.youtubeUrl) }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
-                    if (user.facebookUrl.isNotBlank()) {
-                        Text(
-                            text = "Facebook: ${user.facebookUrl}",
-                            color = NewFlexCyan,
-                            fontSize = 14.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { openSocial(user.facebookUrl) }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
-                    if (user.instagramUrl.isNotBlank()) {
-                        Text(
-                            text = "Instagram: ${user.instagramUrl}",
-                            color = NewFlexCyan,
-                            fontSize = 14.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { openSocial(user.instagramUrl) }
-                                .padding(vertical = 4.dp)
-                        )
-                    }
+                    SocialLinksRow(links = socials, onOpenLink = onOpenLink)
                 }
             }
         }
@@ -643,6 +708,23 @@ fun AccountScreen(
                 colors = fieldColors
             )
             Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = greeting,
+                onValueChange = { if (it.length <= 200) greeting = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Chat greeting (optional)") },
+                placeholder = { Text(text = DEFAULT_GREETING, color = NewFlexMuted) },
+                minLines = 2,
+                maxLines = 3,
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Shown automatically when someone starts a chat with you.",
+                color = NewFlexMuted,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = "My channels (optional)",
                 color = NewFlexWhite,
@@ -683,6 +765,28 @@ fun AccountScreen(
                 colors = fieldColors
             )
             Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = tiktok,
+                onValueChange = { tiktok = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "TikTok URL or username") },
+                placeholder = { Text(text = "https://tiktok.com/@yourname", color = NewFlexMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            OutlinedTextField(
+                value = website,
+                onValueChange = { website = it; error = null; info = null },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = "Website URL") },
+                placeholder = { Text(text = "https://yourwebsite.com", color = NewFlexMuted) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                colors = fieldColors
+            )
+            Spacer(modifier = Modifier.height(12.dp))
             if (error != null) {
                 Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
                 Spacer(modifier = Modifier.height(8.dp))
@@ -714,102 +818,96 @@ fun AccountScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
 
-        // ---- My reviews (profile view only) ----
+        // ---- Review stats + My reviews (profile view only) ----
         if (!editing && reviewsAvailable) {
-            Text(
-                text = "My Reviews",
-                color = NewFlexWhite,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Star ratings and reviews you gave on movies and shows.",
-                color = NewFlexMuted,
-                fontSize = 13.sp
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            if (reviewsLoading) {
-                CircularProgressIndicator(color = NewFlexCyan)
-            } else if (myReviews.isEmpty()) {
-                Text(
-                    text = "You haven't reviewed anything yet. Open a movie or show and rate it.",
-                    color = NewFlexMuted,
-                    fontSize = 14.sp
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ReviewStatBox(
+                    label = "Reviews",
+                    value = totalReviews.toString(),
+                    modifier = Modifier.weight(1f),
+                    onClick = { reviewsDetailMode = ReviewsDetailMode.ALL }
                 )
+                ReviewStatBox(
+                    label = "Avg. Rating",
+                    value = String.format("%.1f", averageRating),
+                    modifier = Modifier.weight(1f),
+                    onClick = { reviewsDetailMode = ReviewsDetailMode.BY_RATING }
+                )
+                ReviewStatBox(
+                    label = "Comments",
+                    value = totalComments.toString(),
+                    modifier = Modifier.weight(1f),
+                    onClick = { reviewsDetailMode = ReviewsDetailMode.COMMENTS }
+                )
+            }
+            Spacer(modifier = Modifier.height(24.dp))
+
+            if (reviewsDetailMode != null) {
+                // Tapped stat: the detailed list (per title, rating,
+                // review/comment, date).
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = when (reviewsDetailMode) {
+                            ReviewsDetailMode.ALL -> "Your Reviews"
+                            ReviewsDetailMode.BY_RATING -> "Your Reviews — by Rating"
+                            ReviewsDetailMode.COMMENTS -> "Your Comments"
+                            null -> "Your Reviews"
+                        },
+                        color = NewFlexWhite,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { reviewsDetailMode = null }) {
+                        Text(text = "Back", color = NewFlexCyan, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Tap a title to open it.",
+                    color = NewFlexMuted,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (detailReviews.isEmpty()) {
+                    Text(
+                        text = "Nothing here yet.",
+                        color = NewFlexMuted,
+                        fontSize = 14.sp
+                    )
+                } else {
+                    detailReviews.forEach { item ->
+                        ReviewListItem(item = item, onReviewClick = onReviewClick)
+                    }
+                }
             } else {
-                myReviews.forEach { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                onReviewClick(
-                                    if (item.review.mediaType == "tv") ReleaseKind.TV else ReleaseKind.MOVIE,
-                                    item.review.tmdbId
-                                )
-                            }
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (item.posterUrl != null) {
-                            AsyncImage(
-                                model = item.posterUrl,
-                                contentDescription = item.title,
-                                modifier = Modifier
-                                    .size(48.dp, 72.dp)
-                                    .clip(RoundedCornerShape(8.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp, 72.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(NewFlexNavyLight),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(text = "?", color = NewFlexMuted, fontSize = 18.sp)
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                color = NewFlexWhite,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
-                                for (star in 1..5) {
-                                    Icon(
-                                        imageVector = if (star <= item.review.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                        contentDescription = null,
-                                        tint = if (star <= item.review.rating) NewFlexGold else NewFlexMuted,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                }
-                            }
-                            if (item.review.reviewText.isNotBlank()) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = item.review.reviewText,
-                                    color = NewFlexMuted,
-                                    fontSize = 13.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (item.review.updatedAt.isNotBlank()) {
-                                Text(
-                                    text = item.review.updatedAt.take(10),
-                                    color = NewFlexMuted,
-                                    fontSize = 12.sp
-                                )
-                            }
-                        }
+                Text(
+                    text = "My Reviews",
+                    color = NewFlexWhite,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Star ratings and reviews you gave on movies and shows.",
+                    color = NewFlexMuted,
+                    fontSize = 13.sp
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                if (reviewsLoading) {
+                    CircularProgressIndicator(color = NewFlexCyan)
+                } else if (myReviews.isEmpty()) {
+                    Text(
+                        text = "You haven't reviewed anything yet. Open a movie or show and rate it.",
+                        color = NewFlexMuted,
+                        fontSize = 14.sp
+                    )
+                } else {
+                    myReviews.forEach { item ->
+                        ReviewListItem(item = item, onReviewClick = onReviewClick)
                     }
                 }
             }
@@ -889,42 +987,6 @@ fun AccountScreen(
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = "Change Password",
-            color = NewFlexWhite,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Set a new password for your account.",
-            color = NewFlexMuted,
-            fontSize = 13.sp
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = newPassword,
-            onValueChange = { newPassword = it; error = null; info = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(text = "New password") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = PasswordVisualTransformation(),
-            colors = fieldColors
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedTextField(
-            value = confirmPassword,
-            onValueChange = { confirmPassword = it; error = null; info = null },
-            modifier = Modifier.fillMaxWidth(),
-            label = { Text(text = "Confirm new password") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            visualTransformation = PasswordVisualTransformation(),
-            colors = fieldColors
-        )
-        Spacer(modifier = Modifier.height(12.dp))
         if (error != null) {
             Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
             Spacer(modifier = Modifier.height(8.dp))
@@ -933,59 +995,6 @@ fun AccountScreen(
             Text(text = info ?: "", color = NewFlexCyan, fontSize = 14.sp)
             Spacer(modifier = Modifier.height(8.dp))
         }
-        Button(
-            onClick = { doChangePassword() },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-        ) {
-            if (busy) {
-                CircularProgressIndicator(color = NewFlexWhite)
-            } else {
-                Text(text = "Change Password", color = NewFlexWhite, fontWeight = FontWeight.Bold)
-            }
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = "Privacy Settings",
-            color = NewFlexWhite,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        Text(
-            text = "Change your ad consent choices (shown when you first opened the app).",
-            color = NewFlexMuted,
-            fontSize = 13.sp
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = { activity?.let { ConsentManager.showPrivacyOptions(it) } },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = "Privacy settings", color = NewFlexCyan, fontWeight = FontWeight.Bold)
-        }
-        Spacer(modifier = Modifier.height(24.dp))
-
-        OutlinedButton(
-            onClick = onLogout,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = "Log Out", color = NewFlexRed, fontWeight = FontWeight.Bold)
-        }
-        Spacer(modifier = Modifier.height(12.dp))
-        OutlinedButton(
-            onClick = { showDeleteDialog = true },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(text = "Delete Account", color = NewFlexRed, fontWeight = FontWeight.Bold)
-        }
-        if (error != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
-        }
-        Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = "This product uses the TMDB API but is not endorsed or certified by TMDB.",
             color = NewFlexMuted,
@@ -998,5 +1007,401 @@ fun AccountScreen(
             fontSize = 12.sp
         )
         Spacer(modifier = Modifier.height(16.dp))
+    }
+}
+
+/** One review row (poster, title, stars, text, date) — tap opens the title. */
+@Composable
+private fun ReviewListItem(
+    item: ReviewDisplayItem,
+    onReviewClick: (ReleaseKind, Int) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable {
+                onReviewClick(
+                    if (item.review.mediaType == "tv") ReleaseKind.TV else ReleaseKind.MOVIE,
+                    item.review.tmdbId
+                )
+            }
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (item.posterUrl != null) {
+            AsyncImage(
+                model = item.posterUrl,
+                contentDescription = item.title,
+                modifier = Modifier
+                    .size(48.dp, 72.dp)
+                    .clip(RoundedCornerShape(8.dp)),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(48.dp, 72.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(NewFlexNavyLight),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(text = "?", color = NewFlexMuted, fontSize = 18.sp)
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                color = NewFlexWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+                for (star in 1..5) {
+                    Icon(
+                        imageVector = if (star <= item.review.rating) Icons.Filled.Star else Icons.Filled.StarBorder,
+                        contentDescription = null,
+                        tint = if (star <= item.review.rating) NewFlexGold else NewFlexMuted,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+            if (item.review.reviewText.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = item.review.reviewText,
+                    color = NewFlexMuted,
+                    fontSize = 13.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (item.review.updatedAt.isNotBlank()) {
+                Text(
+                    text = item.review.updatedAt.take(10),
+                    color = NewFlexMuted,
+                    fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+/** One tappable review stat (Total Reviews / Avg. Rating / Comments). */
+@Composable
+fun ReviewStatBox(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
+) {
+    val clickableModifier = if (onClick != null) {
+        Modifier.clickable { onClick() }
+    } else {
+        Modifier
+    }
+    Card(
+        modifier = modifier.then(clickableModifier),
+        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                color = NewFlexWhite,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(text = label, color = NewFlexMuted, fontSize = 12.sp)
+        }
+    }
+}
+
+/**
+ * Settings — every topic is a row, collapsed by default; tapping a row
+ * expands it (or opens the page, for links). All links open inside the
+ * app's in-app browser, never an external browser.
+ */
+@Composable
+private fun SettingsContent(
+    settingsExpanded: String?,
+    onExpand: (String) -> Unit,
+    newPassword: String,
+    onNewPasswordChange: (String) -> Unit,
+    confirmPassword: String,
+    onConfirmPasswordChange: (String) -> Unit,
+    onChangePassword: () -> Unit,
+    busy: Boolean,
+    error: String?,
+    info: String?,
+    onPrivacyPolicyClick: () -> Unit,
+    onPrivacySettingsClick: () -> Unit,
+    onDeleteClick: () -> Unit,
+    onLogoutClick: () -> Unit,
+    onHomeClick: () -> Unit,
+    onDownloadClick: () -> Unit,
+    onAboutClick: () -> Unit
+) {
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = NewFlexWhite,
+        unfocusedTextColor = NewFlexWhite,
+        focusedBorderColor = NewFlexCyan,
+        unfocusedBorderColor = NewFlexMuted,
+        cursorColor = NewFlexCyan,
+        focusedLabelColor = NewFlexCyan,
+        unfocusedLabelColor = NewFlexMuted
+    )
+
+    SettingsRow(
+        title = "Change Password",
+        subtitle = "Set a new password for your account.",
+        expanded = settingsExpanded == "password",
+        onClick = { onExpand("password") }
+    ) {
+        OutlinedTextField(
+            value = newPassword,
+            onValueChange = onNewPasswordChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(text = "New password") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = PasswordVisualTransformation(),
+            colors = fieldColors
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedTextField(
+            value = confirmPassword,
+            onValueChange = onConfirmPasswordChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(text = "Confirm new password") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            visualTransformation = PasswordVisualTransformation(),
+            colors = fieldColors
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        if (error != null) {
+            Text(text = error, color = Color(0xFFF87171), fontSize = 14.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        if (info != null) {
+            Text(text = info, color = NewFlexCyan, fontSize = 14.sp)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+        Button(
+            onClick = onChangePassword,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+        ) {
+            if (busy) {
+                CircularProgressIndicator(color = NewFlexWhite)
+            } else {
+                Text(text = "Change Password", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+    Spacer(modifier = Modifier.height(12.dp))
+
+    SettingsRow(
+        title = "Privacy",
+        subtitle = "Privacy policy and your ad consent choices.",
+        expanded = settingsExpanded == "privacy",
+        onClick = { onExpand("privacy") }
+    ) {
+        SettingsLinkRow(
+            title = "Privacy Policy",
+            subtitle = "How New Flex handles your data.",
+            onClick = onPrivacyPolicyClick
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "Change your ad consent choices (shown when you first opened the app).",
+            color = NewFlexMuted,
+            fontSize = 13.sp
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onPrivacySettingsClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "Privacy settings", color = NewFlexCyan, fontWeight = FontWeight.Bold)
+        }
+    }
+    Spacer(modifier = Modifier.height(12.dp))
+
+    SettingsRow(
+        title = "Delete Account",
+        subtitle = "Permanently delete your account, profile and reviews.",
+        expanded = settingsExpanded == "delete",
+        onClick = { onExpand("delete") }
+    ) {
+        Text(
+            text = "This permanently deletes your account, profile and reviews, and signs you out. This cannot be undone.",
+            color = NewFlexMuted,
+            fontSize = 14.sp
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onDeleteClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "Delete Account", color = NewFlexRed, fontWeight = FontWeight.Bold)
+        }
+    }
+    Spacer(modifier = Modifier.height(12.dp))
+
+    SettingsRow(
+        title = "Log Out",
+        subtitle = "Sign out of your account on this device.",
+        expanded = settingsExpanded == "logout",
+        onClick = { onExpand("logout") }
+    ) {
+        Text(
+            text = "You will need to log in again to review, chat or see your profile.",
+            color = NewFlexMuted,
+            fontSize = 14.sp
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onLogoutClick,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = "Log Out", color = NewFlexRed, fontWeight = FontWeight.Bold)
+        }
+    }
+    Spacer(modifier = Modifier.height(24.dp))
+
+    Text(
+        text = "Website",
+        color = NewFlexWhite,
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = "Opens inside the app — you never leave New Flex.",
+        color = NewFlexMuted,
+        fontSize = 13.sp
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    SettingsLinkRow(
+        title = "Home",
+        subtitle = "New Flex website — new movies, shows and music.",
+        onClick = onHomeClick
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    SettingsLinkRow(
+        title = "Download New Versions",
+        subtitle = "Get the latest New Flex APK — download and install in-app.",
+        onClick = onDownloadClick
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    SettingsLinkRow(
+        title = "About Us",
+        subtitle = "What New Flex is and how it works.",
+        onClick = onAboutClick
+    )
+    Spacer(modifier = Modifier.height(12.dp))
+    SettingsLinkRow(
+        title = "Privacy Policy",
+        subtitle = "How New Flex handles your data.",
+        onClick = onPrivacyPolicyClick
+    )
+    Spacer(modifier = Modifier.height(24.dp))
+    if (error != null) {
+        Text(text = error, color = Color(0xFFF87171), fontSize = 14.sp)
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+    if (info != null) {
+        Text(text = info, color = NewFlexCyan, fontSize = 14.sp)
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+}
+
+/** One collapsible Settings row. */
+@Composable
+private fun SettingsRow(
+    title: String,
+    subtitle: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit = {}
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = NewFlexWhite,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Text(text = subtitle, color = NewFlexMuted, fontSize = 13.sp)
+                    }
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = null,
+                    tint = NewFlexMuted
+                )
+            }
+            if (expanded) {
+                Spacer(modifier = Modifier.height(12.dp))
+                content()
+            }
+        }
+    }
+}
+
+/** One Settings link row — tapping opens the page inside the app. */
+@Composable
+private fun SettingsLinkRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = NewFlexWhite,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(text = subtitle, color = NewFlexMuted, fontSize = 13.sp)
+                }
+            }
+            Icon(
+                imageVector = Icons.Filled.OpenInNew,
+                contentDescription = "Open",
+                tint = NewFlexCyan,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }

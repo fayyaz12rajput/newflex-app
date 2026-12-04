@@ -1,5 +1,6 @@
 package com.newflex.app
 
+import android.app.Activity
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -73,15 +75,19 @@ import com.newflex.app.ui.AuthScreen
 import com.newflex.app.ui.BannerAd
 import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
+import com.newflex.app.ui.ChatScreen
 import com.newflex.app.ui.ConsentManager
 import com.newflex.app.ui.DetailScreen
 import com.newflex.app.ui.HomeScreen
 import com.newflex.app.ui.ImageViewerScreen
 import com.newflex.app.ui.InAppBrowserScreen
+import com.newflex.app.ui.InboxScreen
 import com.newflex.app.ui.NotificationsScreen
 import com.newflex.app.ui.PersonScreen
+import com.newflex.app.ui.PublicProfileScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
+import com.newflex.app.ui.UpdateLockScreen
 import com.newflex.app.ui.openInCustomTab
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -106,6 +112,9 @@ private val BOTTOM_TABS = listOf(
     BottomTab("music", "Music", Icons.Filled.MusicNote),
     BottomTab("search", "Search", Icons.Filled.Search)
 )
+
+/** Website Download page — always serves the latest APK variant. */
+private const val SITE_DOWNLOAD_URL = "https://fayyaz12rajput.github.io/download.html"
 
 /** Routes that show the top bar (logo + search + account). */
 private val TOP_BAR_ROUTES = BOTTOM_TABS.map { it.route } + "trailers"
@@ -198,12 +207,24 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                when (authState) {
-                    AuthState.Checking -> {
+                // Forced update: when a newer version was published more
+                // than 14 days ago and this build still hasn't updated,
+                // the old version LOCKS — the whole app is replaced by
+                // the lock screen, for logged-in users and guests alike.
+                // The only path out is the Download page in the in-app
+                // browser. The check is async, so the app opens normally
+                // until the result arrives; offline the check returns
+                // null and the app stays usable (never locks on a guess).
+                val isLocked = updateInfo?.let { AppUpdater.isPastGrace(it) } == true
+                when {
+                    authState == AuthState.Checking -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) { CircularProgressIndicator(color = NewFlexCyan) }
+                    }
+                    isLocked -> {
+                        UpdateLockBranch(info = updateInfo!!, activity = activity)
                     }
                     else -> key(authState) {
                         MainNav(
@@ -225,6 +246,33 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+/**
+ * The forced-update lock branch: the lock screen, with its one path out
+ * — "Download New Version" opens the website's Download page in the
+ * in-app browser, and tapping the APK there hands the download to the
+ * app's own DownloadManager + FileProvider install flow, so the new
+ * version installs automatically inside the app.
+ */
+@Composable
+private fun UpdateLockBranch(info: AppUpdateInfo, activity: Activity) {
+    var showDownloadPage by remember { mutableStateOf(false) }
+    if (showDownloadPage) {
+        InAppBrowserScreen(
+            url = SITE_DOWNLOAD_URL,
+            title = "Download New Version",
+            onBack = { showDownloadPage = false },
+            onApkDownload = { url ->
+                AppUpdater.startDownloadFromUrl(activity, url, "New Flex ${info.version}")
+            }
+        )
+    } else {
+        UpdateLockScreen(
+            info = info,
+            onDownloadClick = { showDownloadPage = true }
+        )
     }
 }
 
@@ -331,6 +379,21 @@ private fun MainNav(
                                 )
                             }
                         }
+                        // Chat bubble: the 1:1 inbox. Guests are sent to
+                        // the login screen first (guests cannot chat).
+                        IconButton(onClick = {
+                            if (loggedIn) {
+                                navController.navigate("inbox")
+                            } else {
+                                navController.navigate("auth")
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.ChatBubble,
+                                contentDescription = "Messages",
+                                tint = NewFlexWhite
+                            )
+                        }
                         IconButton(onClick = {
                             if (loggedIn) {
                                 navController.navigate("account")
@@ -432,6 +495,12 @@ private fun MainNav(
                         },
                         onReviewClick = { kind, tmdbId ->
                             navController.navigate("detail/${kind.name}/$tmdbId")
+                        },
+                        onDownloadNewVersionClick = {
+                            // "Download New Versions" in Settings: the
+                            // website Download page in the in-app browser;
+                            // the APK download auto-installs in-app.
+                            navController.navigate("webdl/${Uri.encode(SITE_DOWNLOAD_URL)}")
                         }
                     )
                 } else {
@@ -444,6 +513,111 @@ private fun MainNav(
                         }
                     )
                 }
+            }
+            composable("inbox") {
+                val state = authState as? AuthState.LoggedIn
+                if (state != null) {
+                    InboxScreen(
+                        accessToken = state.accessToken,
+                        meId = state.user.id,
+                        onBack = { navController.popBackStack() },
+                        onConversationClick = { peerId, peerName ->
+                            navController.navigate("chat/$peerId/${Uri.encode(peerName)}")
+                        }
+                    )
+                } else {
+                    AuthScreen(
+                        onAuthSuccess = onAuthSuccess,
+                        onContinueAsGuest = {
+                            if (!navController.popBackStack()) {
+                                navController.navigate("home")
+                            }
+                        }
+                    )
+                }
+            }
+            composable(
+                "profile/{userId}",
+                arguments = listOf(
+                    navArgument("userId") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val userId = entry.arguments?.getString("userId") ?: ""
+                val state = authState as? AuthState.LoggedIn
+                PublicProfileScreen(
+                    userId = userId,
+                    accessToken = state?.accessToken,
+                    meId = state?.user?.id,
+                    onBack = { navController.popBackStack() },
+                    onOpenLink = openVideoInApp,
+                    onMessageClick = { peerId, peerName ->
+                        // Guests can't chat — send them to log in first.
+                        if (state != null) {
+                            navController.navigate("chat/$peerId/${Uri.encode(peerName)}")
+                        } else {
+                            navController.navigate("auth")
+                        }
+                    },
+                    onLoginClick = { navController.navigate("auth") },
+                    onReviewClick = { kind, tmdbId ->
+                        navController.navigate("detail/${kind.name}/$tmdbId")
+                    }
+                )
+            }
+            composable(
+                "chat/{userId}/{userName}",
+                arguments = listOf(
+                    navArgument("userId") { type = NavType.StringType },
+                    navArgument("userName") { type = NavType.StringType }
+                )
+            ) { entry ->
+                val otherId = entry.arguments?.getString("userId") ?: ""
+                val otherName = entry.arguments?.getString("userName")?.let {
+                    Uri.decode(it)
+                } ?: ""
+                val state = authState as? AuthState.LoggedIn
+                if (state != null) {
+                    ChatScreen(
+                        otherUserId = otherId,
+                        otherUserName = otherName,
+                        accessToken = state.accessToken,
+                        meId = state.user.id,
+                        meName = state.user.name,
+                        onBack = { navController.popBackStack() }
+                    )
+                } else {
+                    AuthScreen(
+                        onAuthSuccess = onAuthSuccess,
+                        onContinueAsGuest = {
+                            if (!navController.popBackStack()) {
+                                navController.navigate("home")
+                            }
+                        }
+                    )
+                }
+            }
+            composable(
+                "webdl/{url}",
+                arguments = listOf(
+                    navArgument("url") { type = NavType.StringType }
+                )
+            ) { entry ->
+                // Website Download page in the in-app browser: tapping
+                // the APK hands the download to the app's own
+                // DownloadManager + FileProvider install flow, so the
+                // install prompt opens automatically — the user never
+                // leaves the app.
+                val link = entry.arguments?.getString("url")?.let {
+                    Uri.decode(it)
+                } ?: ""
+                InAppBrowserScreen(
+                    url = link,
+                    title = "Download New Version",
+                    onBack = { navController.popBackStack() },
+                    onApkDownload = { downloadUrl ->
+                        AppUpdater.startDownloadFromUrl(activity, downloadUrl, "New Flex update")
+                    }
+                )
             }
             composable("notifications") {
                 NotificationsScreen(
@@ -545,7 +719,13 @@ private fun MainNav(
                     },
                     accessToken = (authState as? AuthState.LoggedIn)?.accessToken,
                     userId = (authState as? AuthState.LoggedIn)?.user?.id,
-                    onLoginClick = { navController.navigate("auth") }
+                    onLoginClick = { navController.navigate("auth") },
+                    userName = loggedInUser?.name ?: "",
+                    onReviewerClick = { reviewerId, _ ->
+                        // Tapping a reviewer's name/ID opens their public
+                        // profile (phone/email never shown there).
+                        navController.navigate("profile/$reviewerId")
+                    }
                 )
             }
             composable(

@@ -19,10 +19,23 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
-/** Info about a newer New Flex release published on GitHub. */
-data class AppUpdateInfo(val version: String, val downloadUrl: String)
+/**
+ * Info about a newer New Flex release published on GitHub.
+ * [publishedAtMillis] is the release's `published_at` (epoch ms) — it
+ * drives the forced-update grace period: 14 days after this date the
+ * old version locks. Null when GitHub did not return a date (then the
+ * app warns but never locks, so a missing field can't lock anyone out).
+ */
+data class AppUpdateInfo(
+    val version: String,
+    val downloadUrl: String,
+    val publishedAtMillis: Long? = null
+)
 
 /**
  * In-app update: checks the latest GitHub release and downloads the APK
@@ -31,9 +44,15 @@ data class AppUpdateInfo(val version: String, val downloadUrl: String)
  * versionCode, so Android upgrades in place and keeps accounts/data).
  *
  * The check runs on every app start; when a newer release is found Home
- * shows a prominent update dialog (the Account screen keeps its update
- * section too). The download receiver is registered for the activity's
- * lifetime; if the app is killed before the download finishes,
+ * shows a prominent update dialog on every start (the Account screen
+ * keeps its update section too). Forced update: 14 days after the new
+ * release was published ([GRACE_PERIOD_MS], read from the release's
+ * `published_at`), the old version LOCKS — the user sees only the lock
+ * screen with a "Download New Version" button until they update. The
+ * lock never touches the Supabase account; after updating, the same
+ * account works again.
+ *
+ * The download receiver is registered for the activity's lifetime; if the app is killed before the download finishes,
  * [resumePendingInstall] picks the finished download up on the next start.
  */
 object AppUpdater {
@@ -45,6 +64,50 @@ object AppUpdater {
     private const val CHECK_INTERVAL_MS = 24L * 60 * 60 * 1000
     private const val LATEST_URL =
         "https://api.github.com/repos/fayyaz12rajput/newflex-app/releases/latest"
+
+    /**
+     * Forced update: 14 days after a new version is published, the old
+     * version locks — the user cannot use the app until they update.
+     * The lock never deletes or disables the Supabase account; after
+     * updating, the same account works again.
+     */
+    const val GRACE_PERIOD_MS = 14L * 24 * 60 * 60 * 1000
+
+    /** True when a newer version exists and its 14-day grace has ended. */
+    fun isPastGrace(info: AppUpdateInfo): Boolean {
+        val published = info.publishedAtMillis ?: return false
+        return System.currentTimeMillis() - published > GRACE_PERIOD_MS
+    }
+
+    /**
+     * Whole days of grace left for a newer version (0 on the last day),
+     * or null when the release date is unknown. While this is non-null
+     * the app warns on every start; once it hits the lock, [isPastGrace]
+     * takes over instead.
+     */
+    fun graceDaysLeft(info: AppUpdateInfo): Long? {
+        val published = info.publishedAtMillis ?: return null
+        val remaining = GRACE_PERIOD_MS - (System.currentTimeMillis() - published)
+        if (remaining <= 0) return null
+        return remaining / (24L * 60 * 60 * 1000)
+    }
+
+    /**
+     * Parses a GitHub `published_at` timestamp ("2026-12-04T11:37:12Z").
+     * SimpleDateFormat (not java.time) so it works on every API level
+     * this app supports (minSdk 24).
+     */
+    fun parsePublishedAt(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        val cleaned = raw.trim().removeSuffix("Z").substringBefore(".")
+        return try {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(cleaned)?.time
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
@@ -79,7 +142,14 @@ object AppUpdater {
             .putString(KEY_DISMISSED_UPDATE, version).apply()
     }
 
-    /** Returns update info when the latest GitHub tag is newer than this build. */
+    /**
+     * Returns update info when the latest GitHub tag is newer than this
+     * build, including the release's publish date for the forced-update
+     * grace period. Null when up to date, offline, or GitHub errors.
+     * Runs on every app start; the Home dialog warns while a newer
+     * version exists, and [isPastGrace] locks the old version 14 days
+     * after the new release was published.
+     */
     fun checkForUpdate(): AppUpdateInfo? {
         return try {
             val request = Request.Builder().url(LATEST_URL).get().build()
@@ -91,6 +161,9 @@ object AppUpdater {
             val tag = root["tag_name"]?.jsonPrimitive?.content ?: return null
             val latest = tag.trimStart('v', 'V')
             if (compareVersions(latest, BuildConfig.VERSION_NAME) <= 0) return null
+            val publishedAt = parsePublishedAt(
+                root["published_at"]?.jsonPrimitive?.content
+            )
             val assets = root["assets"]?.jsonArray ?: return null
             val asset = assets.firstOrNull {
                 it.jsonObject["name"]?.jsonPrimitive?.content == "app-release.apk"
@@ -99,7 +172,7 @@ object AppUpdater {
             } ?: return null
             val url = asset.jsonObject["browser_download_url"]?.jsonPrimitive?.content
                 ?: return null
-            AppUpdateInfo(version = latest, downloadUrl = url)
+            AppUpdateInfo(version = latest, downloadUrl = url, publishedAtMillis = publishedAt)
         } catch (_: Exception) {
             null
         }
@@ -123,7 +196,18 @@ object AppUpdater {
      * New Flex, opens that settings page first and returns false — the user
      * taps Update again after allowing it.
      */
-    fun startDownload(activity: Activity, info: AppUpdateInfo): Boolean {
+    fun startDownload(activity: Activity, info: AppUpdateInfo): Boolean =
+        startDownloadFromUrl(activity, info.downloadUrl, "New Flex ${info.version}")
+
+    /**
+     * Same download + auto-install flow as [startDownload], but for an
+     * APK URL taken from anywhere — e.g. the Download link on the
+     * website's Download page opened inside the app's in-app browser.
+     * The file is named "NewFlex-latest.apk"; when the download
+     * finishes, the registered receiver opens the install prompt
+     * automatically, still inside the app — the user never leaves New Flex.
+     */
+    fun startDownloadFromUrl(activity: Activity, url: String, title: String): Boolean {
         if (!activity.packageManager.canRequestPackageInstalls()) {
             val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
                 data = Uri.parse("package:${activity.packageName}")
@@ -131,9 +215,9 @@ object AppUpdater {
             activity.startActivity(intent)
             return false
         }
-        val fileName = "NewFlex-${info.version}.apk"
-        val request = DownloadManager.Request(Uri.parse(info.downloadUrl))
-            .setTitle("New Flex ${info.version}")
+        val fileName = "NewFlex-latest.apk"
+        val request = DownloadManager.Request(Uri.parse(url))
+            .setTitle(title)
             .setDescription("Downloading update")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
