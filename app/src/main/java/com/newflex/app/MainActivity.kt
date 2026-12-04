@@ -322,8 +322,13 @@ private fun MainNav(
     Scaffold(
         containerColor = NewFlexNavy,
         topBar = {
-            if (showTopBar) {
-                TopAppBar(
+            // Two ads on every page (patch 14): one banner pinned at
+            // the top and one at the bottom, both in Scaffold slots,
+            // so they reserve layout space and can never cover content
+            // or the video player, and never block a tap on a video.
+            Column {
+                if (showTopBar) {
+                    TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = NewFlexNavy),
                     title = {
                         Text(
@@ -398,13 +403,15 @@ private fun MainNav(
                             }
                         }
                     }
-                )
+                    )
+                }
+                BannerAd()
             }
         },
         bottomBar = {
-            if (showBottomBar) {
-                Column {
-                    BannerAd()
+            Column {
+                BannerAd()
+                if (showBottomBar) {
                     NavigationBar(containerColor = NewFlexNavyLight) {
                         BOTTOM_TABS.forEach { tab ->
                             NavigationBarItem(
