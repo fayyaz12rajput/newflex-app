@@ -51,8 +51,7 @@ fun BrowseScreen(
     viewModel: NewFlexViewModel,
     onItemClick: (ReleaseItem) -> Unit,
     onPersonClick: (Int) -> Unit = {},
-    onArtistClick: (MusicArtist) -> Unit = {},
-    onOpenLink: (String) -> Unit = {}
+    onArtistClick: (MusicArtist) -> Unit = {}
 ) {
     when (tab) {
         BrowseTab.MOVIES -> {
@@ -60,8 +59,6 @@ fun BrowseScreen(
             val loading by viewModel.moviesLoading.collectAsState()
             val sections by viewModel.movieSections.collectAsState()
             BrowseContent(
-                title = "Movies",
-                subtitle = "200+ films — trending, top rated, popular and by genre",
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
@@ -74,8 +71,6 @@ fun BrowseScreen(
             val sections by viewModel.tvSections.collectAsState()
             val topPeople by viewModel.topPeople.collectAsState()
             BrowseContent(
-                title = "Dramas & TV Shows",
-                subtitle = "200+ shows — airing, popular, top rated and by genre",
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
@@ -95,8 +90,7 @@ fun BrowseScreen(
             MusicScreen(
                 viewModel = viewModel,
                 onItemClick = onItemClick,
-                onArtistClick = onArtistClick,
-                onOpenLink = onOpenLink
+                onArtistClick = onArtistClick
             )
         }
     }
@@ -104,8 +98,6 @@ fun BrowseScreen(
 
 @Composable
 private fun BrowseContent(
-    title: String,
-    subtitle: String,
     loading: Boolean,
     tmdbConfigured: Boolean,
     sections: List<Pair<String, List<ReleaseItem>>>,
@@ -113,17 +105,6 @@ private fun BrowseContent(
     footer: (@Composable () -> Unit)? = null
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = title,
-                    color = NewFlexWhite,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(text = subtitle, color = NewFlexMuted, fontSize = 13.sp)
-            }
-        }
         if (!tmdbConfigured) {
             item { ApiKeyNoticeCard() }
         }
@@ -225,21 +206,6 @@ fun TrailersScreen(
 ) {
     val trailers by viewModel.trailers.collectAsState()
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Videos & Trailers",
-                    color = NewFlexWhite,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Official trailers of trending movies and shows",
-                    color = NewFlexMuted,
-                    fontSize = 13.sp
-                )
-            }
-        }
         if (!viewModel.tmdbConfigured) {
             item { ApiKeyNoticeCard() }
         }

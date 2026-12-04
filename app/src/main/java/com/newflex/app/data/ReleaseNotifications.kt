@@ -37,7 +37,7 @@ data class TodayReleases(
  * Daily release alerts — local only, no FCM server involved.
  *
  * A WorkManager periodic task runs around 9 AM, fetches today's releases
- * (TMDB movies/TV + Apple Music new albums) and posts one system
+ * (TMDB movies/TV + YouTube new music) and posts one system
  * notification listing them. It only notifies when the user switched
  * notifications ON in My Account AND the Android 13+ POST_NOTIFICATIONS
  * runtime permission is granted.
@@ -101,10 +101,11 @@ object ReleaseNotifications {
      * Movies: TMDB discover is already date-filtered, but the returned
      * release_date is checked again client-side (TMDB's primary release
      * date can differ by region). TV: shows with an episode airing today,
-     * most popular first. Music: albums whose Apple Music release date is
-     * today. Each list is capped at 10, so the bell and the notification
-     * never dump ~40 random items at once. Used by both the daily worker
-     * and the in-app Notifications screen, so they always agree.
+     * most popular first. Music: YouTube music videos published today
+     * (from the cached most-popular list, 1 unit). Each list is capped
+     * at 10, so the bell and the notification never dump ~40 random
+     * items at once. Used by both the daily worker and the in-app
+     * Notifications screen, so they always agree.
      */
     suspend fun fetchTodayReleases(): TodayReleases = withContext(Dispatchers.IO) {
         val today = TmdbApi.todayIso()
@@ -117,8 +118,7 @@ object ReleaseNotifications {
             .sortedByDescending { it.voteCount ?: 0 }
             .take(MAX_TODAY_ITEMS)
             .map { it.toReleaseItem(ReleaseKind.TV) }
-        val music = ItunesApi.newReleaseAlbums()
-            .filter { it.releaseDate == today }
+        val music = YouTubeApi.todayMusicReleases()
             .take(MAX_TODAY_ITEMS)
         TodayReleases(movies, tv, music)
     }

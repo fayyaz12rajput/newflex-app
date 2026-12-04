@@ -22,13 +22,16 @@ android {
         // Until then, Movies/TV show a friendly notice and Music still works.
         buildConfigField("String", "TMDB_API_KEY", "\"${project.findProperty("TMDB_API_KEY") ?: "YOUR_TMDB_API_KEY"}\"")
 
-        // Spotify API credentials (Client Credentials flow, no user login).
-        // Supplied the same way as the TMDB key (-PSPOTIFY_CLIENT_ID=...,
-        // -PSPOTIFY_CLIENT_SECRET=...) from GitHub repo secrets; empty by
-        // default, in which case the Music page uses the iTunes data instead.
+        // Spotify is gone — Music is YouTube-only now. The YouTube Data
+        // API v3 key is the ONLY source for Music (songs, artists, genres)
+        // and for trailer/song metadata on the in-app player. Passed the
+        // same way as the TMDB key (-PYOUTUBE_API_KEY=<redacted>
+        // from the YOUTUBE_API_KEY GitHub secret, so it never sits in the
+        // public repo. The build must NOT fail when it is absent: the
+        // default is empty, the music lists stay empty, and videos still
+        // play via the embedded YouTube player (playback needs no key).
         // NEVER hardcode any credential value here.
-        buildConfigField("String", "SPOTIFY_CLIENT_ID", "\"${project.findProperty("SPOTIFY_CLIENT_ID") ?: ""}\"")
-        buildConfigField("String", "SPOTIFY_CLIENT_SECRET", "\"${project.findProperty("SPOTIFY_CLIENT_SECRET") ?: ""}\"")
+        buildConfigField("String", "YOUTUBE_API_KEY", "\"${project.findProperty("YOUTUBE_API_KEY") ?: ""}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -99,7 +102,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended:1.7.0")
     implementation("androidx.navigation:navigation-compose:2.7.7")
 
-    // Networking + JSON (TMDB + iTunes public APIs)
+    // Networking + JSON (TMDB + YouTube Data API)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
@@ -110,7 +113,9 @@ dependencies {
     // + "Privacy settings" on the Account screen)
     implementation("com.google.android.ump:user-messaging-platform:3.0.0")
 
-    // Chrome Custom Tabs — YouTube videos open in real Chrome inside the app
+    // Chrome Custom Tabs — website and social links open in real Chrome
+    // inside the app. YouTube videos NEVER use this: they play in the
+    // app's own embedded player (ui/YouTubePlayerScreen.kt).
     implementation("androidx.browser:browser:1.8.0")
 
     // Image loading (posters, artwork)

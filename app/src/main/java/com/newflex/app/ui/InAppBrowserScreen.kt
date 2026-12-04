@@ -37,8 +37,9 @@ import com.newflex.app.ui.theme.NewFlexWhite
 
 /**
  * Opens any link inside the app — nothing leaves New Flex.
- * YouTube trailers load as embeds (autoplay) and any other link
- * (e.g. Apple Music) loads in the same in-app WebView.
+ * YouTube videos do NOT load here: they play in the app's own embedded
+ * player (ui/YouTubePlayerScreen.kt). Any other link (e.g. a social
+ * profile or a website page) loads in this in-app WebView.
  * Full-screen video is supported; back first exits full-screen,
  * then goes back in page history, then leaves the screen.
  *

@@ -401,7 +401,7 @@ fun PersonCircleRow(
     }
 }
 
-/** One circular artist avatar (Spotify-style Top Artists row). */
+/** One circular artist avatar (YouTube Top Artists row). */
 @Composable
 fun MusicArtistCircleCard(artist: com.newflex.app.data.MusicArtist, onClick: () -> Unit) {
     Column(

@@ -20,7 +20,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
@@ -42,19 +41,9 @@ fun SearchScreen(
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
+            // No big "Search" headline: the page starts directly with the
+            // search field under the top bar.
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Search",
-                    color = NewFlexWhite,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Find movies, shows and music",
-                    color = NewFlexMuted,
-                    fontSize = 13.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = { viewModel.search(it) },
@@ -91,7 +80,7 @@ fun SearchScreen(
         }
         if (!searching && query.isBlank()) {
             item {
-                EmptyState("Type a movie, show or song name to search.\nMusic search works without any key.")
+                EmptyState("Type a movie, show or song name to search.")
             }
         }
         items(results) { item ->

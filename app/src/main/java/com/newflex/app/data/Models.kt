@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 /** One release shown anywhere in the app, whatever its source. */
+@Serializable
 data class ReleaseItem(
     val id: String,
     val kind: ReleaseKind,
@@ -16,7 +17,11 @@ data class ReleaseItem(
     val ratingCount: Int? = null,
     val overview: String = "",
     val genres: List<String> = emptyList(),
-    val externalUrl: String? = null
+    val externalUrl: String? = null,
+    /** YouTube video id for music songs (and any YouTube-backed item). */
+    val youtubeKey: String? = null,
+    /** YouTube channel id of the artist/uploader (music only). */
+    val youtubeChannelId: String? = null
 )
 
 enum class ReleaseKind { MOVIE, TV, MUSIC_ALBUM, MUSIC_SONG, TRAILER }
@@ -227,61 +232,14 @@ data class TmdbPersonCredit(
 }
 
 // ---------------------------------------------------------------------------
-// Music artists (Spotify or iTunes)
+// Music artists (YouTube official artist channels)
 // ---------------------------------------------------------------------------
 
-/** One artist shown as a circle avatar (Spotify-style Top Artists row). */
+/** One artist shown as a circle avatar (Top Artists row). */
+@Serializable
 data class MusicArtist(
     val id: String,
     val name: String,
     val imageUrl: String? = null,
     val followers: String = ""
 )
-
-// ---------------------------------------------------------------------------
-// iTunes / Apple Music (no key needed)
-// ---------------------------------------------------------------------------
-
-@Serializable
-data class ItunesSearchResponse(val results: List<ItunesTrack> = emptyList())
-
-@Serializable
-data class ItunesTrack(
-    @SerialName("trackId") val trackId: Long? = null,
-    @SerialName("collectionId") val collectionId: Long? = null,
-    @SerialName("trackName") val trackName: String? = null,
-    @SerialName("collectionName") val collectionName: String? = null,
-    @SerialName("artistName") val artistName: String? = null,
-    @SerialName("artworkUrl100") val artworkUrl100: String? = null,
-    @SerialName("releaseDate") val releaseDate: String? = null,
-    @SerialName("primaryGenreName") val genre: String? = null,
-    @SerialName("trackViewUrl") val trackViewUrl: String? = null,
-    @SerialName("collectionViewUrl") val collectionViewUrl: String? = null,
-    @SerialName("previewUrl") val previewUrl: String? = null,
-    @SerialName("trackTimeMillis") val durationMs: Long? = null
-) {
-    fun artworkUrl(): String? = artworkUrl100?.replace("100x100bb.jpg", "600x600bb.jpg")
-    val displayTitle: String get() = trackName ?: collectionName ?: "Untitled"
-}
-
-@Serializable
-data class AppleRssFeed(val feed: AppleRssFeedBody = AppleRssFeedBody())
-
-@Serializable
-data class AppleRssFeedBody(val results: List<AppleRssEntry> = emptyList())
-
-@Serializable
-data class AppleRssEntry(
-    val id: String = "",
-    val name: String = "",
-    @SerialName("artistName") val artistName: String = "",
-    val artworkUrl100: String? = null,
-    @SerialName("releaseDate") val releaseDate: String? = null,
-    val genres: List<AppleRssGenre> = emptyList(),
-    val url: String? = null
-) {
-    fun artworkUrl(): String? = artworkUrl100?.replace("200x200bb.png", "600x600bb.png")
-}
-
-@Serializable
-data class AppleRssGenre(val name: String = "")

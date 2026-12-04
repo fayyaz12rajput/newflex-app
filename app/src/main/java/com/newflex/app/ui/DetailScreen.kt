@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -81,7 +80,6 @@ fun DetailScreen(
     viewModel: NewFlexViewModel,
     onBack: () -> Unit,
     onTrailerClick: (TrailerItem) -> Unit,
-    onOpenLink: (String) -> Unit,
     onPersonClick: (Int) -> Unit,
     onVideoClick: (TmdbVideo) -> Unit,
     onImageClick: (String) -> Unit,
@@ -767,24 +765,10 @@ fun DetailScreen(
                         }
                     }
                 }
-                if (item.externalUrl != null &&
-                    (kind == ReleaseKind.MUSIC_ALBUM || kind == ReleaseKind.MUSIC_SONG)
-                ) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedButton(
-                        onClick = { item.externalUrl?.let { onOpenLink(it) } },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = NewFlexCyan,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "Open in Apple Music", color = NewFlexCyan)
-                    }
-                }
+                // Music items never reach this screen with an external
+                // link anymore: tapping a song plays it in the app's own
+                // YouTube player (MainActivity routes music items there
+                // directly), so there is no "Open in Apple Music" button.
                 if (detail.providers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(

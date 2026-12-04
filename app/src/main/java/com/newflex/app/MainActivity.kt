@@ -88,6 +88,7 @@ import com.newflex.app.ui.PublicProfileScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
 import com.newflex.app.ui.UpdateLockScreen
+import com.newflex.app.ui.YouTubePlayerScreen
 import com.newflex.app.ui.openInCustomTab
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -142,6 +143,8 @@ class MainActivity : ComponentActivity() {
         ReleaseNotifications.schedule(this)
         AppUpdater.registerDownloadReceiver(this)
         AppUpdater.resumePendingInstall(this)
+        // YouTube disk cache (music lists + quota guard live here).
+        com.newflex.app.data.YouTubeApi.init(this)
         setContent {
             NewFlexTheme {
                 val context = LocalContext.current
@@ -301,26 +304,43 @@ private fun MainNav(
 
     // Interstitial before opening a detail; rewarded before the main trailer.
     // If no ad is ready yet, the action happens immediately.
+    // Music items with a YouTube video id skip the detail screen entirely
+    // and play straight in the app's own YouTube player.
     val openDetail: (ReleaseItem) -> Unit = { item ->
-        AdsManager.showInterstitial(activity) {
-            navController.navigate("detail/${item.kind.name}/${item.id}")
-        }
-    }
-    // Trailers open in Chrome Custom Tabs (real Chrome inside the app,
-    // plays without any YouTube login). Falls back to the in-app WebView
-    // player when no Custom Tabs browser is available.
-    val openTrailer: (TrailerItem) -> Unit = { trailer ->
-        AdsManager.showRewarded(activity) {
-            val opened = openInCustomTab(activity, trailer.youtubeUrl)
-            if (!opened) {
-                navController.navigate("player/${trailer.youtubeKey}")
+        val youtubeKey = item.youtubeKey
+        if ((item.kind == ReleaseKind.MUSIC_SONG || item.kind == ReleaseKind.MUSIC_ALBUM) &&
+            !youtubeKey.isNullOrBlank()
+        ) {
+            AdsManager.showInterstitial(activity) {
+                navController.navigate("player/$youtubeKey")
+            }
+        } else {
+            AdsManager.showInterstitial(activity) {
+                navController.navigate("detail/${item.kind.name}/${item.id}")
             }
         }
     }
+    // Trailers play INSIDE the app in the embedded YouTube player — no
+    // Chrome Custom Tabs to youtube.com, no YouTube app, no external
+    // browser. (Rewarded ad first, same throttled gate as before.)
+    val openTrailer: (TrailerItem) -> Unit = { trailer ->
+        AdsManager.showRewarded(activity) {
+            navController.navigate("player/${trailer.youtubeKey}")
+        }
+    }
+    // Any other link: YouTube watch/shorts/embed links open in the app's
+    // own player; everything else (website pages, social profiles) opens
+    // in Chrome Custom Tabs, falling back to the in-app WebView. The
+    // profile's YouTube channel icon stays, but it opens in-app too.
     val openVideoInApp: (String) -> Unit = { videoUrl ->
-        val opened = openInCustomTab(activity, videoUrl)
-        if (!opened) {
-            navController.navigate("web/${Uri.encode(videoUrl)}")
+        val youtubeKey = extractYouTubeKey(videoUrl)
+        if (youtubeKey != null) {
+            navController.navigate("player/$youtubeKey")
+        } else {
+            val opened = openInCustomTab(activity, videoUrl)
+            if (!opened) {
+                navController.navigate("web/${Uri.encode(videoUrl)}")
+            }
         }
     }
     val openPerson: (Int) -> Unit = { personId ->
@@ -623,7 +643,6 @@ private fun MainNav(
                 NotificationsScreen(
                     viewModel = viewModel,
                     onItemClick = openDetail,
-                    onOpenLink = openVideoInApp,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -669,8 +688,7 @@ private fun MainNav(
                             launchSingleTop = true
                             restoreState = true
                         }
-                    },
-                    onOpenLink = openVideoInApp
+                    }
                 )
             }
             composable("search") {
@@ -705,7 +723,6 @@ private fun MainNav(
                     viewModel = viewModel,
                     onBack = { navController.popBackStack() },
                     onTrailerClick = openTrailer,
-                    onOpenLink = openVideoInApp,
                     onPersonClick = openPerson,
                     onVideoClick = { video ->
                         // Extra videos count towards the same throttled
@@ -763,9 +780,8 @@ private fun MainNav(
                 )
             ) { entry ->
                 val key = entry.arguments?.getString("key") ?: ""
-                InAppBrowserScreen(
-                    url = "https://www.youtube.com/embed/$key?autoplay=1&rel=0",
-                    title = "Trailer",
+                YouTubePlayerScreen(
+                    videoKey = key,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -785,6 +801,36 @@ private fun MainNav(
                 )
             }
         }
+    }
+}
+
+/**
+ * Extracts a YouTube video id from a watch / shorts / embed / youtu.be
+ * URL, or null when the URL is not a YouTube video link. YouTube links
+ * never leave the app: they open in the embedded player instead.
+ */
+private fun extractYouTubeKey(url: String): String? {
+    return try {
+        val uri = Uri.parse(url.trim())
+        val host = uri.host?.lowercase() ?: return null
+        when {
+            host == "youtu.be" -> uri.path?.trimStart('/')?.takeIf { it.isNotBlank() }
+            host.endsWith("youtube.com") -> {
+                val path = uri.path ?: ""
+                when {
+                    path.startsWith("/watch") ->
+                        uri.getQueryParameter("v")?.takeIf { it.isNotBlank() }
+                    path.startsWith("/embed/") || path.startsWith("/shorts/") ->
+                        path.substringAfter("/").substringAfter("/")
+                            .substringBefore("/").substringBefore("?")
+                            .takeIf { it.isNotBlank() }
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    } catch (_: Exception) {
+        null
     }
 }
 

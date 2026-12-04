@@ -2,18 +2,17 @@ package com.newflex.app
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.newflex.app.data.ItunesApi
 import com.newflex.app.data.MusicArtist
 import com.newflex.app.data.ProviderInfo
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
-import com.newflex.app.data.SpotifyApi
 import com.newflex.app.data.TmdbApi
 import com.newflex.app.data.TmdbCastMember
 import com.newflex.app.data.TmdbPerson
 import com.newflex.app.data.TmdbPersonDetail
 import com.newflex.app.data.TmdbVideo
 import com.newflex.app.data.TrailerItem
+import com.newflex.app.data.YouTubeApi
 import com.newflex.app.data.toReleaseItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -77,8 +76,8 @@ class NewFlexViewModel : ViewModel() {
     /** False until a real (free) TMDB API key replaces the placeholder. */
     val tmdbConfigured: Boolean = TmdbApi.isConfigured
 
-    /** True when Spotify client credentials are supplied at build time. */
-    val spotifyConfigured: Boolean = SpotifyApi.isConfigured
+    /** False until the YOUTUBE_API_KEY repo secret is wired into the build. */
+    val youtubeConfigured: Boolean = YouTubeApi.isConfigured
 
     // ---- Home ----
     private val _homeLoading = MutableStateFlow(false)
@@ -116,7 +115,7 @@ class NewFlexViewModel : ViewModel() {
     val todayMovies: StateFlow<List<ReleaseItem>> = _todayMovies.asStateFlow()
     private val _todayTv = MutableStateFlow<List<ReleaseItem>>(emptyList())
     val todayTv: StateFlow<List<ReleaseItem>> = _todayTv.asStateFlow()
-    /** New albums whose Apple Music release date is today (RSS has real dates). */
+    /** New music released today (YouTube, by publish date). */
     private val _todayMusic = MutableStateFlow<List<ReleaseItem>>(emptyList())
     val todayMusic: StateFlow<List<ReleaseItem>> = _todayMusic.asStateFlow()
     private val _todayCount = MutableStateFlow(0)
@@ -146,30 +145,23 @@ class NewFlexViewModel : ViewModel() {
     private val _tvSections = MutableStateFlow<List<Pair<String, List<ReleaseItem>>>>(emptyList())
     val tvSections: StateFlow<List<Pair<String, List<ReleaseItem>>>> = _tvSections.asStateFlow()
 
-    // ---- Music tab (Spotify-style) ----
+    // ---- Music tab (YouTube only) ----
     private val _topSongs = MutableStateFlow<List<ReleaseItem>>(emptyList())
     val topSongs: StateFlow<List<ReleaseItem>> = _topSongs.asStateFlow()
     private val _musicLoading = MutableStateFlow(false)
     val musicLoading: StateFlow<Boolean> = _musicLoading.asStateFlow()
     private val _musicArtists = MutableStateFlow<List<MusicArtist>>(emptyList())
     val musicArtists: StateFlow<List<MusicArtist>> = _musicArtists.asStateFlow()
-    private val _topAlbums = MutableStateFlow<List<ReleaseItem>>(emptyList())
-    val topAlbums: StateFlow<List<ReleaseItem>> = _topAlbums.asStateFlow()
-    private val _featuredPlaylists = MutableStateFlow<List<ReleaseItem>>(emptyList())
-    val featuredPlaylists: StateFlow<List<ReleaseItem>> = _featuredPlaylists.asStateFlow()
 
-    /** Music genre categories (iTunes genre search). "All" = the top-songs list. */
+    /** Music genre categories — each becomes its own horizontal song row
+     *  on the Music screen (no chips). Sourced from YouTube, not iTunes. */
     val musicGenres: List<String> = listOf(
-        "All", "Pop", "Hip-Hop/Rap", "Rock", "R&B/Soul", "Dance",
+        "Pop", "Hip-Hop/Rap", "Rock", "R&B/Soul", "Dance",
         "Electronic", "Latin", "Country", "K-Pop"
     )
-    private val _musicGenre = MutableStateFlow("All")
-    val musicGenre: StateFlow<String> = _musicGenre.asStateFlow()
-    private val _genreSongs = MutableStateFlow<List<ReleaseItem>>(emptyList())
-    val genreSongs: StateFlow<List<ReleaseItem>> = _genreSongs.asStateFlow()
-    private val _genreLoading = MutableStateFlow(false)
-    val genreLoading: StateFlow<Boolean> = _genreLoading.asStateFlow()
-    private val genreSongsCache = HashMap<String, List<ReleaseItem>>()
+    /** One horizontal song row per genre, in [musicGenres] order. */
+    private val _genreSections = MutableStateFlow<List<Pair<String, List<ReleaseItem>>>>(emptyList())
+    val genreSections: StateFlow<List<Pair<String, List<ReleaseItem>>>> = _genreSections.asStateFlow()
 
     // ---- Search ----
     private val _searchQuery = MutableStateFlow("")
@@ -205,7 +197,7 @@ class NewFlexViewModel : ViewModel() {
                     val playingDef = async { TmdbApi.nowPlayingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
                     val comingDef = async { TmdbApi.upcomingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
                     val tvDef = async { TmdbApi.trendingTv().map { it.toReleaseItem(ReleaseKind.TV) } }
-                    val albumsDef = async { ItunesApi.newReleaseAlbums() }
+                    val albumsDef = async { YouTubeApi.newReleaseMusic() }
                     val trailersDef = async { TmdbApi.latestTrailers() }
                     // Extra pages for the 200+ "All Movies" grid, fetched
                     // sequentially inside one task to stay under TMDB limits.
@@ -378,83 +370,32 @@ class NewFlexViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Music, YouTube only: top songs, top (official) artists and new
+     * releases come from 1-unit calls (most-popular music videos,
+     * channels, uploads playlists); the per-genre rows use one cached
+     * search each and load after the main sections so the screen fills
+     * in fast. Repeat opens are served from the disk cache, so the
+     * YouTube quota is barely touched. Tapping a song plays it in the
+     * app's own YouTube player (see MainActivity.openDetail).
+     */
     fun loadMusic() {
         viewModelScope.launch {
             _musicLoading.value = true
-            val data = withContext(Dispatchers.IO) {
-                coroutineScope {
-                    val songsDef = async { ItunesApi.topSongs() }
-                    val albumsDef = async { ItunesApi.newReleaseAlbums() }
-                    val topAlbumsDef = async { ItunesApi.topAlbums() }
-                    val spotifyDef = async {
-                        if (!SpotifyApi.isConfigured) return@async null
-                        val (releases, artists) = SpotifyApi.newReleasesWithArtists()
-                        val topTracks = artists.take(3)
-                            .flatMap { SpotifyApi.artistTopTracks(it.id) }
-                        val playlists = SpotifyApi.featuredPlaylists()
-                        SpotifyMusic(releases, artists, topTracks, playlists)
-                    }
-                    MusicData(
-                        songsDef.await(), albumsDef.await(), topAlbumsDef.await(),
-                        spotifyDef.await()
-                    )
-                }
-            }
-            val spotify = data.spotify
-            _topSongs.value = if (spotify != null && spotify.topTracks.isNotEmpty()) {
-                spotify.topTracks
-            } else {
-                data.songs
-            }
-            _newAlbums.value = if (spotify != null && spotify.releases.isNotEmpty()) {
-                spotify.releases
-            } else {
-                data.albums
-            }
-            _topAlbums.value = data.topAlbums
-            _featuredPlaylists.value = spotify?.playlists ?: emptyList()
-            _musicArtists.value = if (spotify != null && spotify.artists.isNotEmpty()) {
-                spotify.artists
-            } else {
-                // iTunes fallback: distinct artists of the top songs, using
-                // the song artwork as the circle photo.
-                data.songs.distinctBy { it.subtitle }.take(10).map { song ->
-                    MusicArtist(
-                        id = "itunes-artist-${song.subtitle}",
-                        name = song.subtitle,
-                        imageUrl = song.posterUrl
-                    )
-                }
-            }
-            (_topSongs.value + _newAlbums.value + _topAlbums.value).forEach { musicCache[it.id] = it }
+            val home = withContext(Dispatchers.IO) { YouTubeApi.musicHome() }
+            _topSongs.value = home.topSongs
+            _musicArtists.value = home.artists
+            _newAlbums.value = home.newReleases
+            (home.topSongs + home.newReleases).forEach { musicCache[it.id] = it }
             _musicLoading.value = false
-        }
-    }
-
-    /**
-     * Loads one genre's songs for the Music screen's category chips
-     * (iTunes genre search). "All" shows the top-songs list instead.
-     * Genre results are cached, so switching back does not re-fetch.
-     */
-    fun loadMusicGenre(genre: String) {
-        _musicGenre.value = genre
-        if (genre == "All") {
-            _genreSongs.value = emptyList()
-            return
-        }
-        genreSongsCache[genre]?.let {
-            _genreSongs.value = it
-            return
-        }
-        viewModelScope.launch {
-            _genreLoading.value = true
-            val songs = withContext(Dispatchers.IO) { ItunesApi.topSongsByGenre(genre) }
-            genreSongsCache[genre] = songs
-            if (_musicGenre.value == genre) {
-                _genreSongs.value = songs
+            // Genre rows, one cached search each, in section order.
+            val sections = withContext(Dispatchers.IO) {
+                musicGenres.map { genre ->
+                    genre to YouTubeApi.genreSection(genre)
+                }.filter { it.second.isNotEmpty() }
             }
-            songs.forEach { musicCache[it.id] = it }
-            _genreLoading.value = false
+            _genreSections.value = sections
+            sections.flatMap { it.second }.forEach { musicCache[it.id] = it }
         }
     }
 
@@ -471,7 +412,7 @@ class NewFlexViewModel : ViewModel() {
                     val kind = if ((it.mediaType ?: "").lowercase() == "tv") ReleaseKind.TV else ReleaseKind.MOVIE
                     it.toReleaseItem(kind)
                 }
-                val music = ItunesApi.searchSongs(query)
+                val music = YouTubeApi.searchMusic(query)
                 music.forEach { musicCache[it.id] = it }
                 (tmdb + music).distinctBy { it.id + it.kind.name }
             }
@@ -595,17 +536,4 @@ class NewFlexViewModel : ViewModel() {
         val ninth: List<TmdbPerson>
     )
 
-    private data class MusicData(
-        val songs: List<ReleaseItem>,
-        val albums: List<ReleaseItem>,
-        val topAlbums: List<ReleaseItem>,
-        val spotify: SpotifyMusic?
-    )
-
-    private data class SpotifyMusic(
-        val releases: List<ReleaseItem>,
-        val artists: List<MusicArtist>,
-        val topTracks: List<ReleaseItem>,
-        val playlists: List<ReleaseItem>
-    )
 }

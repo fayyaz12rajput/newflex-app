@@ -32,15 +32,14 @@ import com.newflex.app.ui.theme.NewFlexWhite
 
 /**
  * Notifications center — everything released today: movies, TV shows
- * airing today, and new albums (Apple Music, real release dates).
- * Tapping a movie/TV item opens its detail screen; tapping a song/album
- * opens its Apple Music page in the in-app browser.
+ * airing today, and new music on YouTube. Tapping a movie/TV item opens
+ * its detail screen; tapping a song plays it in the app's own YouTube
+ * player (via onItemClick, same as everywhere else).
  */
 @Composable
 fun NotificationsScreen(
     viewModel: NewFlexViewModel,
     onItemClick: (ReleaseItem) -> Unit,
-    onOpenLink: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val movies by viewModel.todayMovies.collectAsState()
@@ -111,16 +110,14 @@ fun NotificationsScreen(
                 item {
                     SectionHeader(
                         title = "New music today",
-                        subtitle = "New albums released today (Apple Music)"
+                        subtitle = "New releases on YouTube"
                     )
                 }
                 if (music.isEmpty()) {
-                    item { EmptyState(text = "No new albums released today.") }
+                    item { EmptyState(text = "No new music released today.") }
                 } else {
                     items(music) { item ->
-                        SongRow(item = item, onClick = {
-                            item.externalUrl?.let { onOpenLink(it) }
-                        })
+                        SongRow(item = item, onClick = { onItemClick(item) })
                     }
                 }
                 item { Spacer(modifier = Modifier.height(16.dp)) }

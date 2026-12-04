@@ -1,0 +1,599 @@
+package com.newflex.app.data
+
+import android.content.Context
+import com.newflex.app.BuildConfig
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.TimeUnit
+
+/**
+ * YouTube Data API v3 — the ONLY source for Music in New Flex, and for
+ * trailer/song metadata on the in-app player. No Spotify, no iTunes, no
+ * Apple Music anywhere in the app.
+ *
+ * The key is BuildConfig.YOUTUBE_API_KEY (see app/build.gradle.kts): it is
+ * passed at build time as a Gradle property (-PYOUTUBE_API_KEY=...) from
+ * the YOUTUBE_API_KEY GitHub repo secret, so it never sits in the public
+ * repo. When the key is absent the build still succeeds (empty default)
+ * and every call here returns empty — trailers and songs still PLAY via
+ * the embedded IFrame player (playback needs no key), only the metadata
+ * lists stay empty until the key is wired into the workflow.
+ *
+ * QUOTA (free tier: 10,000 units/day, shared across ALL app users):
+ * - search.list costs 100 units; videos.list / channels.list /
+ *   playlistItems.list cost 1 unit each.
+ * - So: search is used ONLY for the genre rows and for user-typed
+ *   searches, and every search result is cached on disk (24 h). The
+ *   main lists use 1-unit calls only: most-popular music videos,
+ *   channel details, and uploads playlists.
+ * - A per-device daily guard caps search spending at 1,500 units/day
+ *   (9 genre rows = 900 on a cold first open); when the cap is hit the
+ *   app serves the disk cache instead of calling search again.
+ * - The API exposes no verified-badge field, so "official" means the
+ *   channel looks official: its name ends with "- Topic" (YouTube's
+ *   auto-generated artist channels) or contains "VEVO" / "Official".
+ *   Search results are filtered to official channels when possible.
+ */
+object YouTubeApi {
+    private const val BASE = "https://www.googleapis.com/youtube/v3"
+    private const val MUSIC_CATEGORY_ID = "10" // YouTube's Music category
+    private const val CACHE_PREFS = "youtube_cache"
+    private const val QUOTA_PREFS = "youtube_quota"
+    private const val TOP_TTL_MS = 6L * 60 * 60 * 1000
+    private const val GENRE_TTL_MS = 24L * 60 * 60 * 1000
+    private const val SEARCH_UNIT_COST = 100
+    private const val DAILY_SEARCH_BUDGET = 1500
+
+    val apiKey: String get() = BuildConfig.YOUTUBE_API_KEY
+    val isConfigured: Boolean get() = apiKey.isNotBlank()
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(20, TimeUnit.SECONDS)
+        .build()
+
+    private var appContext: Context? = null
+
+    /** Call once from MainActivity so results can be cached on disk. */
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    // ------------------------------------------------------------------
+    // Public entry points
+    // ------------------------------------------------------------------
+
+    /** Top songs + top artists + new releases, in one cheap pass. */
+    fun musicHome(): MusicHomeData {
+        val top = mostPopularMusic()
+        val artists = topArtists(top)
+        val releases = newReleaseMusic(top)
+        return MusicHomeData(topSongs = top, artists = artists, newReleases = releases)
+    }
+
+    /** Most-played music videos right now (1 unit, cached 6 h). */
+    fun mostPopularMusic(): List<ReleaseItem> {
+        getCachedSongs("top_music", TOP_TTL_MS)?.let { return it }
+        val body = get(
+            "/videos",
+            "part" to "snippet,contentDetails,statistics",
+            "chart" to "mostPopular",
+            "videoCategoryId" to MUSIC_CATEGORY_ID,
+            "regionCode" to "US",
+            "maxResults" to "25"
+        ) ?: return emptyList()
+        val items = try {
+            json.decodeFromString<YtVideosResponse>(body).items.map { it.toReleaseItem() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (items.isNotEmpty()) putCachedSongs("top_music", items)
+        return items
+    }
+
+    /**
+     * New releases: the newest uploads from the current top artists
+     * (1 unit per artist, cached 6 h). No search call involved.
+     */
+    fun newReleaseMusic(topSongs: List<ReleaseItem> = mostPopularMusic()): List<ReleaseItem> {
+        getCachedSongs("new_releases", TOP_TTL_MS)?.let { return it }
+        val channelIds = topSongs.mapNotNull { it.youtubeChannelId }.distinct().take(8)
+        if (channelIds.isEmpty()) return emptyList()
+        val channels = getChannels(channelIds)
+        val fresh = ArrayList<ReleaseItem>()
+        for (channel in channels) {
+            val uploads = channel.contentDetails?.relatedPlaylists?.uploads ?: continue
+            fresh += uploadsVideos(uploads, 3)
+        }
+        val items = fresh.sortedByDescending { it.releaseDate }.take(15)
+        if (items.isNotEmpty()) putCachedSongs("new_releases", items)
+        return items
+    }
+
+    /** Today's new music (for the bell / Notifications screen). */
+    fun todayMusicReleases(): List<ReleaseItem> {
+        val today = TmdbApi.todayIso()
+        return mostPopularMusic().filter { it.releaseDate == today }
+    }
+
+    /**
+     * One genre's songs (search.list = 100 units, cached 24 h, capped by
+     * the per-device daily search budget). Results prefer official
+     * artist channels; when none match, the raw results are used.
+     */
+    fun genreSection(genre: String): List<ReleaseItem> {
+        val key = "genre_" + genre.lowercase(Locale.US).replace("[^a-z0-9]".toRegex(), "_")
+        getCachedSongs(key, GENRE_TTL_MS)?.let { return it }
+        val query = GENRE_QUERIES[genre] ?: "$genre official music video"
+        val items = searchVideos(query, "viewCount", 12)
+        if (items.isNotEmpty()) putCachedSongs(key, items)
+        return items
+    }
+
+    /** User-typed music search (search.list = 100 units, cached 24 h). */
+    fun searchMusic(query: String): List<ReleaseItem> {
+        val clean = query.trim()
+        if (clean.isEmpty()) return emptyList()
+        val key = "search_" + clean.lowercase(Locale.US).replace("[^a-z0-9]".toRegex(), "_")
+        getCachedSongs(key, GENRE_TTL_MS)?.let { return it }
+        val items = searchVideos(clean, "relevance", 25)
+        if (items.isNotEmpty()) putCachedSongs(key, items)
+        return items
+    }
+
+    /** Metadata for the in-app player header (1 unit, no cache needed). */
+    fun getVideoDetail(videoId: String): YouTubeVideoDetail? {
+        if (videoId.isBlank()) return null
+        val body = get(
+            "/videos",
+            "part" to "snippet,contentDetails,statistics",
+            "id" to videoId
+        ) ?: return null
+        return try {
+            val video = json.decodeFromString<YtVideosResponse>(body).items.firstOrNull()
+                ?: return null
+            YouTubeVideoDetail(
+                title = video.snippet.title,
+                channelTitle = video.snippet.channelTitle,
+                thumbnailUrl = bestThumb(video.snippet.thumbnails),
+                durationText = parseDuration(video.contentDetails?.duration),
+                viewCountText = formatViews(video.statistics?.viewCount),
+                publishedAt = video.snippet.publishedAt.take(10)
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Artists
+    // ------------------------------------------------------------------
+
+    /** Official artist profiles for the Top Artists row (1 unit, cached). */
+    fun topArtists(topSongs: List<ReleaseItem>): List<MusicArtist> {
+        getCachedArtists("top_artists", GENRE_TTL_MS)?.let { return it }
+        val channelIds = topSongs.mapNotNull { it.youtubeChannelId }.distinct().take(12)
+        if (channelIds.isEmpty()) {
+            // Fallback: distinct artists of the top songs, song art as photo.
+            return topSongs.distinctBy { it.subtitle }.take(10).map { song ->
+                MusicArtist(
+                    id = "yt-artist-${song.subtitle}",
+                    name = song.subtitle,
+                    imageUrl = song.posterUrl
+                )
+            }
+        }
+        val artists = getChannels(channelIds).map { channel ->
+            MusicArtist(
+                id = channel.id,
+                name = channel.snippet.title,
+                imageUrl = bestThumb(channel.snippet.thumbnails),
+                followers = formatFollowers(channel.statistics?.subscriberCount)
+            )
+        }
+        if (artists.isNotEmpty()) putCachedArtists("top_artists", artists)
+        return artists
+    }
+
+    /** Channel details for up to 50 ids (1 unit, cached 24 h). */
+    private fun getChannels(channelIds: List<String>): List<YtChannel> {
+        if (channelIds.isEmpty()) return emptyList()
+        val key = "channels_" + channelIds.sorted().joinToString(",").hashCode()
+        getCachedChannels(key, GENRE_TTL_MS)?.let { return it }
+        val body = get(
+            "/channels",
+            "part" to "snippet,statistics,contentDetails",
+            "id" to channelIds.joinToString(",")
+        ) ?: return emptyList()
+        val items = try {
+            json.decodeFromString<YtChannelsResponse>(body).items
+        } catch (_: Exception) {
+            emptyList()
+        }
+        if (items.isNotEmpty()) putCachedChannels(key, items)
+        return items
+    }
+
+    /** Newest videos from one channel's uploads playlist (1 unit). */
+    private fun uploadsVideos(playlistId: String, max: Int): List<ReleaseItem> {
+        val body = get(
+            "/playlistItems",
+            "part" to "snippet,contentDetails",
+            "playlistId" to playlistId,
+            "maxResults" to max.toString()
+        ) ?: return emptyList()
+        return try {
+            json.decodeFromString<YtPlaylistItemsResponse>(body).items
+                .mapNotNull { it.toReleaseItem() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Search (100 units a call — cached, budget-guarded)
+    // ------------------------------------------------------------------
+
+    private fun searchVideos(query: String, order: String, maxResults: Int): List<ReleaseItem> {
+        if (!trySpendSearch()) return emptyList()
+        val body = get(
+            "/search",
+            "part" to "snippet",
+            "type" to "video",
+            "videoCategoryId" to MUSIC_CATEGORY_ID,
+            "q" to query,
+            "order" to order,
+            "maxResults" to maxResults.toString()
+        ) ?: return emptyList()
+        val items = try {
+            json.decodeFromString<YtSearchResponse>(body).items
+                .mapNotNull { it.toReleaseItem() }
+        } catch (_: Exception) {
+            emptyList()
+        }
+        // Prefer official artist channels ("- Topic", VEVO, Official);
+        // fall back to the raw results when none match.
+        val official = items.filter { isOfficialChannel(it.subtitle) }
+        return if (official.isNotEmpty()) official else items
+    }
+
+    /** True when the channel name looks like an official artist channel. */
+    private fun isOfficialChannel(channelTitle: String): Boolean {
+        val t = channelTitle.trim()
+        return t.endsWith("- Topic", ignoreCase = true) ||
+            t.contains("VEVO", ignoreCase = true) ||
+            t.contains("Official", ignoreCase = true)
+    }
+
+    /** Per-device daily search budget (search.list = 100 units a call). */
+    private fun trySpendSearch(): Boolean {
+        val prefs = appContext?.getSharedPreferences(QUOTA_PREFS, Context.MODE_PRIVATE)
+            ?: return true // No context (tests) — allow the call.
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val spent = if (prefs.getString("date", "") == today) {
+            prefs.getInt("spent", 0)
+        } else {
+            0
+        }
+        if (spent + SEARCH_UNIT_COST > DAILY_SEARCH_BUDGET) return false
+        prefs.edit()
+            .putString("date", today)
+            .putInt("spent", spent + SEARCH_UNIT_COST)
+            .apply()
+        return true
+    }
+
+    // ------------------------------------------------------------------
+    // HTTP + mapping
+    // ------------------------------------------------------------------
+
+    private fun get(path: String, vararg params: Pair<String, String>): String? {
+        if (!isConfigured) return null
+        return try {
+            val url = (BASE + path).toHttpUrl().newBuilder()
+                .addQueryParameter("key", apiKey)
+                .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }
+                .build()
+            val request = Request.Builder().url(url).get().build()
+            client.newCall(request).execute().use { response ->
+                if (response.isSuccessful) response.body?.string() else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun YtVideo.toReleaseItem(): ReleaseItem = ReleaseItem(
+        id = "yt-${id}",
+        kind = ReleaseKind.MUSIC_SONG,
+        title = snippet.title,
+        subtitle = snippet.channelTitle,
+        posterUrl = bestThumb(snippet.thumbnails),
+        releaseDate = snippet.publishedAt.take(10),
+        youtubeKey = id,
+        youtubeChannelId = snippet.channelId
+    )
+
+    private fun YtPlaylistItem.toReleaseItem(): ReleaseItem? {
+        val videoId = snippet.resourceId?.videoId
+            ?: contentDetails?.videoId
+            ?: return null
+        return ReleaseItem(
+            id = "yt-$videoId",
+            kind = ReleaseKind.MUSIC_SONG,
+            title = snippet.title,
+            subtitle = snippet.channelTitle,
+            posterUrl = bestThumb(snippet.thumbnails),
+            releaseDate = snippet.publishedAt.take(10),
+            youtubeKey = videoId,
+            youtubeChannelId = snippet.channelId
+        )
+    }
+
+    private fun YtSearchItem.toReleaseItem(): ReleaseItem? {
+        val videoId = id.videoId ?: return null
+        return ReleaseItem(
+            id = "yt-$videoId",
+            kind = ReleaseKind.MUSIC_SONG,
+            title = snippet.title,
+            subtitle = snippet.channelTitle,
+            posterUrl = bestThumb(snippet.thumbnails),
+            releaseDate = snippet.publishedAt.take(10),
+            youtubeKey = videoId,
+            youtubeChannelId = snippet.channelId
+        )
+    }
+
+    private fun bestThumb(t: YtThumbnails?): String? =
+        t?.high?.url ?: t?.medium?.url ?: t?.default?.url
+
+    /** ISO 8601 duration ("PT1H2M3S", "PT4M13S", "PT45S") -> "1:02:03" / "4:13". */
+    fun parseDuration(iso: String?): String {
+        if (iso.isNullOrBlank()) return ""
+        val match = Regex("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?").find(iso)
+            ?: return ""
+        val h = match.groupValues[1].toIntOrNull() ?: 0
+        val m = match.groupValues[2].toIntOrNull() ?: 0
+        val s = match.groupValues[3].toIntOrNull() ?: 0
+        return if (h > 0) {
+            "$h:%02d:%02d".format(m, s)
+        } else {
+            "$m:%02d".format(s)
+        }
+    }
+
+    /** "1234567" -> "1.2M views"; "1234" -> "1,234 views". */
+    fun formatViews(raw: String?): String {
+        val count = raw?.toLongOrNull() ?: return ""
+        return when {
+            count >= 1_000_000_000 -> "%.1fB views".format(count / 1_000_000_000.0)
+            count >= 1_000_000 -> "%.1fM views".format(count / 1_000_000.0)
+            count >= 1_000 -> "%,d views".format(count)
+            else -> "$count views"
+        }
+    }
+
+    /** "1234567" -> "1.2M"; used under artist avatars. */
+    private fun formatFollowers(raw: String?): String {
+        val count = raw?.toLongOrNull() ?: return ""
+        return when {
+            count >= 1_000_000 -> "%.1fM".format(count / 1_000_000.0)
+            count >= 1_000 -> "%.1fK".format(count / 1_000.0)
+            else -> count.toString()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Disk cache (SharedPreferences JSON, per key with a timestamp)
+    // ------------------------------------------------------------------
+
+    private fun cachePrefs() =
+        appContext?.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
+
+    private fun getCachedSongs(key: String, ttlMs: Long): List<ReleaseItem>? {
+        val prefs = cachePrefs() ?: return null
+        val savedAt = prefs.getLong("${key}_at", 0L)
+        if (savedAt == 0L || System.currentTimeMillis() - savedAt > ttlMs) return null
+        val raw = prefs.getString(key, null) ?: return null
+        return try {
+            json.decodeFromString<List<ReleaseItem>>(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun putCachedSongs(key: String, items: List<ReleaseItem>) {
+        val prefs = cachePrefs() ?: return
+        try {
+            prefs.edit()
+                .putString(key, json.encodeToString<List<ReleaseItem>>(items))
+                .putLong("${key}_at", System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun getCachedArtists(key: String, ttlMs: Long): List<MusicArtist>? {
+        val prefs = cachePrefs() ?: return null
+        val savedAt = prefs.getLong("${key}_at", 0L)
+        if (savedAt == 0L || System.currentTimeMillis() - savedAt > ttlMs) return null
+        val raw = prefs.getString(key, null) ?: return null
+        return try {
+            json.decodeFromString<List<MusicArtist>>(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun putCachedArtists(key: String, items: List<MusicArtist>) {
+        val prefs = cachePrefs() ?: return
+        try {
+            prefs.edit()
+                .putString(key, json.encodeToString<List<MusicArtist>>(items))
+                .putLong("${key}_at", System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun getCachedChannels(key: String, ttlMs: Long): List<YtChannel>? {
+        val prefs = cachePrefs() ?: return null
+        val savedAt = prefs.getLong("${key}_at", 0L)
+        if (savedAt == 0L || System.currentTimeMillis() - savedAt > ttlMs) return null
+        val raw = prefs.getString(key, null) ?: return null
+        return try {
+            json.decodeFromString<List<YtChannel>>(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun putCachedChannels(key: String, items: List<YtChannel>) {
+        val prefs = cachePrefs() ?: return
+        try {
+            prefs.edit()
+                .putString(key, json.encodeToString<List<YtChannel>>(items))
+                .putLong("${key}_at", System.currentTimeMillis())
+                .apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    private val GENRE_QUERIES = mapOf(
+        "Pop" to "pop music official video",
+        "Hip-Hop/Rap" to "hip hop rap official music video",
+        "Rock" to "rock official music video",
+        "R&B/Soul" to "r&b soul official music video",
+        "Dance" to "dance music official video",
+        "Electronic" to "electronic music official video",
+        "Latin" to "latin music official video",
+        "Country" to "country music official video",
+        "K-Pop" to "k-pop official music video"
+    )
+}
+
+/** Top songs + artists + new releases, fetched in one cheap pass. */
+data class MusicHomeData(
+    val topSongs: List<ReleaseItem>,
+    val artists: List<MusicArtist>,
+    val newReleases: List<ReleaseItem>
+)
+
+/** Metadata shown above the in-app player (videos.list, 1 unit). */
+data class YouTubeVideoDetail(
+    val title: String,
+    val channelTitle: String,
+    val thumbnailUrl: String?,
+    val durationText: String,
+    val viewCountText: String,
+    val publishedAt: String
+)
+
+// ---------------------------------------------------------------------------
+// YouTube Data API v3 response models (only the fields the app reads)
+// ---------------------------------------------------------------------------
+
+@Serializable
+data class YtThumb(val url: String = "")
+
+@Serializable
+data class YtThumbnails(
+    val default: YtThumb? = null,
+    val medium: YtThumb? = null,
+    val high: YtThumb? = null
+)
+
+@Serializable
+data class YtSnippet(
+    val title: String = "",
+    @SerialName("channelId") val channelId: String = "",
+    @SerialName("channelTitle") val channelTitle: String = "",
+    @SerialName("publishedAt") val publishedAt: String = "",
+    val thumbnails: YtThumbnails? = null,
+    val description: String = ""
+)
+
+@Serializable
+data class YtContentDetails(val duration: String? = null)
+
+@Serializable
+data class YtStatistics(
+    @SerialName("viewCount") val viewCount: String? = null,
+    @SerialName("subscriberCount") val subscriberCount: String? = null
+)
+
+@Serializable
+data class YtVideo(
+    val id: String = "",
+    val snippet: YtSnippet = YtSnippet(),
+    val contentDetails: YtContentDetails? = null,
+    val statistics: YtStatistics? = null
+)
+
+@Serializable
+data class YtVideosResponse(val items: List<YtVideo> = emptyList())
+
+@Serializable
+data class YtRelatedPlaylists(val uploads: String? = null)
+
+@Serializable
+data class YtChannelContentDetails(val relatedPlaylists: YtRelatedPlaylists? = null)
+
+@Serializable
+data class YtChannel(
+    val id: String = "",
+    val snippet: YtSnippet = YtSnippet(),
+    val statistics: YtStatistics? = null,
+    val contentDetails: YtChannelContentDetails? = null
+)
+
+@Serializable
+data class YtChannelsResponse(val items: List<YtChannel> = emptyList())
+
+@Serializable
+data class YtResourceId(@SerialName("videoId") val videoId: String? = null)
+
+@Serializable
+data class YtPlaylistSnippet(
+    val title: String = "",
+    @SerialName("channelId") val channelId: String = "",
+    @SerialName("channelTitle") val channelTitle: String = "",
+    @SerialName("publishedAt") val publishedAt: String = "",
+    val thumbnails: YtThumbnails? = null,
+    val resourceId: YtResourceId? = null
+)
+
+@Serializable
+data class YtPlaylistContentDetails(@SerialName("videoId") val videoId: String? = null)
+
+@Serializable
+data class YtPlaylistItem(
+    val snippet: YtPlaylistSnippet = YtPlaylistSnippet(),
+    val contentDetails: YtPlaylistContentDetails? = null
+)
+
+@Serializable
+data class YtPlaylistItemsResponse(val items: List<YtPlaylistItem> = emptyList())
+
+@Serializable
+data class YtSearchId(
+    @SerialName("videoId") val videoId: String? = null,
+    @SerialName("channelId") val channelId: String? = null
+)
+
+@Serializable
+data class YtSearchItem(
+    val id: YtSearchId = YtSearchId(),
+    val snippet: YtSnippet = YtSnippet()
+)
+
+@Serializable
+data class YtSearchResponse(val items: List<YtSearchItem> = emptyList())
