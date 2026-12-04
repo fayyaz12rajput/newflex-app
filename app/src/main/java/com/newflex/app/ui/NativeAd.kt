@@ -1,5 +1,8 @@
 package com.newflex.app.ui
 
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.widget.Button
@@ -26,23 +29,40 @@ import com.newflex.app.R
 /**
  * A native ad shown inside the home and music lists. It loads once and stays
  * hidden until the ad is ready, so an empty slot never shows.
+ *
+ * A failed load is logged (Logcat tag "NativeAd") and retried a few times
+ * with a delay — previously one failure left the slot empty until the
+ * user navigated away and back.
  */
 @Composable
 fun NativeAdBox(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var nativeAd by remember { mutableStateOf<NativeAd?>(null) }
+    var loadAttempt by remember { mutableStateOf(0) }
+    val retryHandler = remember { Handler(Looper.getMainLooper()) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(loadAttempt) {
         val loader = AdLoader.Builder(context, ADMOB_NATIVE_AD_UNIT_ID)
             .forNativeAd { ad -> nativeAd = ad }
             .withAdListener(object : AdListener() {
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     nativeAd = null
+                    Log.w(
+                        "NativeAd",
+                        "Native ad failed to load: code=${error.code} " +
+                            "message=${error.message}"
+                    )
+                    if (loadAttempt < 3) {
+                        retryHandler.postDelayed({ loadAttempt++ }, 30_000L)
+                    }
                 }
             })
             .build()
         loader.loadAd(AdRequest.Builder().build())
-        onDispose { nativeAd?.destroy() }
+        onDispose {
+            nativeAd?.destroy()
+            retryHandler.removeCallbacksAndMessages(null)
+        }
     }
 
     val ad = nativeAd ?: return

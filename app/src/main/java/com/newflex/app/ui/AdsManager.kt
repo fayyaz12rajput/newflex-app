@@ -2,6 +2,9 @@ package com.newflex.app.ui
 
 import android.app.Activity
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import com.google.android.gms.ads.AdError
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.FullScreenContentCallback
@@ -17,6 +20,13 @@ const val ADMOB_NATIVE_AD_UNIT_ID = "ca-app-pub-7211548122441212/6222571952"
 
 /**
  * Full-screen ads for New Flex.
+ *
+ * ALWAYS ON: ads stay enabled in every build variant — the APK/sideload
+ * build, the Play Store build, and any future store build. Never disable
+ * ads or strip the ad code for a variant. (The Amazon Appstore rejection
+ * was about their policy on the ad libraries, not a reason to remove ads
+ * from our own builds; that store decision is still pending with the user.)
+ *
  * - Interstitial: shown only on every 10th detail open (counter, kept in
  *   SharedPreferences so it survives restarts), never on every tap.
  * - Rewarded: shown only on every 8th trailer/video-option click.
@@ -24,8 +34,17 @@ const val ADMOB_NATIVE_AD_UNIT_ID = "ca-app-pub-7211548122441212/6222571952"
  *   if no ad is ready yet / when it is not an ad turn).
  * Both reload themselves after showing, so the next one is ready.
  * Banner + native ads are unchanged (non-intrusive).
+ *
+ * Load failures are retried with backoff and logged (Logcat tag
+ * "AdsManager"): a single failed load at startup used to mean no ads
+ * for the whole session, which is why ads could silently never appear
+ * while AdMob was still in "Limited ad serving" (no fill). A failed
+ * load now retries, and asking to show an ad when none is ready triggers
+ * a fresh load for the next attempt.
  */
 object AdsManager {
+    private const val TAG = "AdsManager"
+
     private var interstitialAd: InterstitialAd? = null
     private var rewardedAd: RewardedAd? = null
 
@@ -43,18 +62,63 @@ object AdsManager {
         return next
     }
 
+    // ---- Load-failure retry (backoff) -------------------------------------
+    // AdMob returns no fill (error code 3) while the app is in "Limited ad
+    // serving" / under review, and a load can also fail with no network at
+    // startup. Without a retry the ad stays null for the whole session.
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private const val MAX_LOAD_RETRIES = 4
+    private const val RETRY_BASE_DELAY_MS = 30_000L
+    private var interstitialLoading = false
+    private var rewardedLoading = false
+    private var interstitialRetries = 0
+    private var rewardedRetries = 0
+
+    private fun scheduleInterstitialRetry(context: Context) {
+        if (interstitialRetries >= MAX_LOAD_RETRIES) {
+            Log.w(TAG, "Interstitial: giving up after $MAX_LOAD_RETRIES retries")
+            return
+        }
+        interstitialRetries++
+        val delay = RETRY_BASE_DELAY_MS * interstitialRetries
+        Log.w(TAG, "Interstitial: retry $interstitialRetries in ${delay / 1000}s")
+        mainHandler.postDelayed({ loadInterstitial(context) }, delay)
+    }
+
+    private fun scheduleRewardedRetry(context: Context) {
+        if (rewardedRetries >= MAX_LOAD_RETRIES) {
+            Log.w(TAG, "Rewarded: giving up after $MAX_LOAD_RETRIES retries")
+            return
+        }
+        rewardedRetries++
+        val delay = RETRY_BASE_DELAY_MS * rewardedRetries
+        Log.w(TAG, "Rewarded: retry $rewardedRetries in ${delay / 1000}s")
+        mainHandler.postDelayed({ loadRewarded(context) }, delay)
+    }
+
     fun loadInterstitial(context: Context) {
+        if (interstitialLoading) return
+        interstitialLoading = true
         InterstitialAd.load(
             context,
             ADMOB_INTERSTITIAL_AD_UNIT_ID,
             AdRequest.Builder().build(),
             object : InterstitialAdLoadCallback() {
                 override fun onAdLoaded(ad: InterstitialAd) {
+                    interstitialLoading = false
+                    interstitialRetries = 0
                     interstitialAd = ad
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
+                    interstitialLoading = false
                     interstitialAd = null
+                    Log.w(
+                        TAG,
+                        "Interstitial failed to load: code=${error.code} " +
+                            "message=${error.message}"
+                    )
+                    scheduleInterstitialRetry(context.applicationContext)
                 }
             }
         )
@@ -68,6 +132,9 @@ object AdsManager {
         }
         val ad = interstitialAd
         if (ad == null) {
+            // No ad ready (load failed or not filled yet) — start a fresh
+            // load so the next detail open has a chance, and continue.
+            loadInterstitial(activity)
             onDone()
             return
         }
@@ -88,17 +155,28 @@ object AdsManager {
     }
 
     fun loadRewarded(context: Context) {
+        if (rewardedLoading) return
+        rewardedLoading = true
         RewardedAd.load(
             context,
             ADMOB_REWARDED_AD_UNIT_ID,
             AdRequest.Builder().build(),
             object : RewardedAdLoadCallback() {
                 override fun onAdLoaded(ad: RewardedAd) {
+                    rewardedLoading = false
+                    rewardedRetries = 0
                     rewardedAd = ad
                 }
 
                 override fun onAdFailedToLoad(error: LoadAdError) {
+                    rewardedLoading = false
                     rewardedAd = null
+                    Log.w(
+                        TAG,
+                        "Rewarded failed to load: code=${error.code} " +
+                            "message=${error.message}"
+                    )
+                    scheduleRewardedRetry(context.applicationContext)
                 }
             }
         )
@@ -112,6 +190,8 @@ object AdsManager {
         }
         val ad = rewardedAd
         if (ad == null) {
+            // No ad ready — start a fresh load for the next trailer click.
+            loadRewarded(activity)
             onDone()
             return
         }
