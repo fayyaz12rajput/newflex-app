@@ -35,7 +35,7 @@ jobs:
           echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.keystore
 
       - name: Build release APK
-        run: gradle assembleRelease -PTMDB_API_KEY=${{secrets.TMDB_API_KEY}} -PRELEASE_STORE_FILE=${{github.workspace}}/release.keystore -PRELEASE_STORE_PASSWORD=${{secrets.KEYSTORE_PASSWORD}} -PRELEASE_KEY_ALIAS=${{secrets.KEY_ALIAS}} -PRELEASE_KEY_PASSWORD=${{secrets.KEY_PASSWORD}}
+        run: gradle assembleRelease -PTMDB_API_KEY=${{secrets.TMDB_API_KEY}} -PYOUTUBE_API_KEY=${{ secrets.YOUTUBE_API_KEY }} -PRELEASE_STORE_FILE=${{github.workspace}}/release.keystore -PRELEASE_STORE_PASSWORD=${{secrets.KEYSTORE_PASSWORD}} -PRELEASE_KEY_ALIAS=${{secrets.KEY_ALIAS}} -PRELEASE_KEY_PASSWORD=${{secrets.KEY_PASSWORD}}
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
