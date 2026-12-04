@@ -13,6 +13,7 @@ import com.newflex.app.data.TmdbPersonDetail
 import com.newflex.app.data.TmdbVideo
 import com.newflex.app.data.TrailerItem
 import com.newflex.app.data.YouTubeApi
+import com.newflex.app.data.YouTubeApi.FullMovieResult
 import com.newflex.app.data.toReleaseItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -174,6 +175,30 @@ class NewFlexViewModel : ViewModel() {
     // ---- Detail ----
     private val _detail = MutableStateFlow(DetailState())
     val detail: StateFlow<DetailState> = _detail.asStateFlow()
+
+    // ---- Full movie (movies only) ----
+    /** Null = resolving / not started; Found shows "Watch Full Movie". */
+    private val _fullMovie = MutableStateFlow<FullMovieResult?>(null)
+    val fullMovie: StateFlow<FullMovieResult?> = _fullMovie.asStateFlow()
+    private val fullMovieCache = mutableMapOf<Int, FullMovieResult>()
+
+    /**
+     * Resolves the official free full movie for one TMDB movie (shared
+     * Supabase cache + YouTube search, see YouTubeApi.findFullMovie).
+     * Movies only; the result is per-title and cached in memory so
+     * re-opening the same detail never resolves twice.
+     */
+    fun loadFullMovie(tmdbId: Int, title: String, year: String?) {
+        viewModelScope.launch {
+            fullMovieCache[tmdbId]?.let { _fullMovie.value = it; return@launch }
+            _fullMovie.value = null // resolving
+            val result = withContext(Dispatchers.IO) {
+                YouTubeApi.findFullMovie(tmdbId, title, year)
+            }
+            fullMovieCache[tmdbId] = result
+            _fullMovie.value = result
+        }
+    }
 
     // ---- Person profile ----
     private val _person = MutableStateFlow(PersonState())
@@ -424,6 +449,7 @@ class NewFlexViewModel : ViewModel() {
     fun loadDetail(kind: ReleaseKind, id: String) {
         viewModelScope.launch {
             _detail.value = DetailState(loading = true)
+            _fullMovie.value = null // a stale full-movie must never flash on another title
             val state = withContext(Dispatchers.IO) {
                 when (kind) {
                     ReleaseKind.MOVIE -> {

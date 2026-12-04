@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
+import com.newflex.app.data.YouTubeApi.FullMovieResult
 import com.newflex.app.data.ProviderInfo
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReviewHiding
@@ -67,6 +68,7 @@ import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
+import com.newflex.app.ui.theme.NewFlexRed
 import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
 import kotlinx.coroutines.Dispatchers
@@ -83,6 +85,8 @@ fun DetailScreen(
     onPersonClick: (Int) -> Unit,
     onVideoClick: (TmdbVideo) -> Unit,
     onImageClick: (String) -> Unit,
+    /** Opens the app's own YouTube player for a full movie. */
+    onWatchFullMovie: (String) -> Unit = {},
     /** Null when browsing as a guest — reviews need an account. */
     accessToken: String? = null,
     userId: String? = null,
@@ -95,6 +99,25 @@ fun DetailScreen(
     val context = LocalContext.current
     val detail by viewModel.detail.collectAsState()
     val scope = rememberCoroutineScope()
+
+    // Official free full movie on YouTube (movies only). Null while
+    // resolving; Found shows the "Watch Full Movie" button below.
+    val fullMovie by viewModel.fullMovie.collectAsState()
+
+    // Resolve the full movie once the detail (title + release year) loads.
+    val detailItem = detail.item
+    LaunchedEffect(detailItem?.id, kind) {
+        if (kind == ReleaseKind.MOVIE && detailItem != null) {
+            val numericId = detailItem.id.toIntOrNull()
+            if (numericId != null) {
+                viewModel.loadFullMovie(
+                    numericId,
+                    detailItem.title,
+                    detailItem.releaseDate.take(4).ifBlank { null }
+                )
+            }
+        }
+    }
 
     // The user's own rating/review on this title (movies & TV only).
     // Reviews are FINAL: once submitted, the form never re-opens and the
@@ -368,6 +391,45 @@ fun DetailScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(text = "Watch Trailer", color = NewFlexWhite)
+                    }
+                }
+                // Full movie (movies only): shown ONLY when an official,
+                // free, embeddable full-length version was found on
+                // YouTube. Nothing shows while resolving or when there is
+                // none — no dead links, nothing fabricated. Most big new
+                // releases are paid rentals on YouTube, so for those this
+                // button simply never appears. Plays in-app (stream only,
+                // no download, no re-hosting).
+                if (kind == ReleaseKind.MOVIE) {
+                    val found = fullMovie as? FullMovieResult.Found
+                    if (found != null) {
+                        val hours = found.durationSeconds / 3600
+                        val minutes = (found.durationSeconds % 3600) / 60
+                        val durationText = if (hours > 0) {
+                            "$hours h ${minutes}m"
+                        } else {
+                            "$minutes min"
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Button(
+                            onClick = { onWatchFullMovie(found.youtubeKey) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = NewFlexRed)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = NewFlexWhite
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(text = "Watch Full Movie", color = NewFlexWhite)
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Official full movie, free on YouTube • ${found.channelName} • $durationText",
+                            color = NewFlexMuted,
+                            fontSize = 13.sp
+                        )
                     }
                 }
                 // Rate & review: 1–5 stars + optional text, stored in

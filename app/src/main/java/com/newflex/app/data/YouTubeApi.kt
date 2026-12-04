@@ -173,6 +173,275 @@ object YouTubeApi {
         }
     }
 
+    /** ISO 8601 duration ("PT1H2M3S") -> seconds (0 when unparseable). */
+    fun parseDurationSeconds(iso: String?): Long {
+        if (iso.isNullOrBlank()) return 0
+        val match = Regex("PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?").find(iso)
+            ?: return 0
+        val h = match.groupValues[1].toLongOrNull() ?: 0
+        val m = match.groupValues[2].toLongOrNull() ?: 0
+        val s = match.groupValues[3].toLongOrNull() ?: 0
+        return h * 3600 + m * 60 + s
+    }
+
+    // ------------------------------------------------------------------
+    // Full movies (official free full-length movies on YouTube)
+    // ------------------------------------------------------------------
+
+    /**
+     * A verified official, embeddable full movie — or none. Only a
+     * [Found] ever shows the "Watch Full Movie" button; anything else
+     * shows nothing at all (no dead links, nothing fabricated).
+     */
+    sealed interface FullMovieResult {
+        @Serializable
+        data class Found(
+            val youtubeKey: String,
+            val channelName: String,
+            val channelId: String = "",
+            val durationSeconds: Long = 0
+        ) : FullMovieResult
+
+        object NotFound : FullMovieResult
+    }
+
+    /** A full-length movie is at least 40 minutes. */
+    private const val FULL_MOVIE_MIN_SECONDS = 2400L
+
+    /** Device disk cache for a resolved full movie (30 days). */
+    private const val FULL_MOVIE_CACHE_TTL_MS = 30L * 24 * 60 * 60 * 1000
+
+    /**
+     * Resolves the official free full movie for one TMDB movie.
+     * Resolution order (cheapest first):
+     * 1. Device disk cache (30 days).
+     * 2. Supabase `public.full_movies` — shared across ALL users, so the
+     *    YouTube search runs ONCE per movie globally. A cached Found row
+     *    is re-verified with a 1-unit videos.list call (embeddable +
+     *    public + full-length); if the video is gone the row is cleared
+     *    so the cache self-heals and no dead button is ever shown.
+     * 3. YouTube search (100 units) + verify (1 unit), then the outcome
+     *    — found OR not-found — is written to the shared cache.
+     *
+     * Only official channels (studio / official movie channels: "- Topic",
+     * VEVO, "Official" in the name) whose video is actually presented as
+     * a full movie ever qualify. Most big new releases are paid rentals
+     * on YouTube, not free — those simply resolve to NotFound and no
+     * button appears. Stream only, never download or re-host.
+     */
+    fun findFullMovie(tmdbId: Int, title: String, year: String?): FullMovieResult {
+        if (title.isBlank()) return FullMovieResult.NotFound
+        getCachedFullMovie(tmdbId)?.let { return it }
+        val cached = try {
+            FullMoviesApi.getCached(tmdbId)
+        } catch (_: Exception) {
+            null
+        }
+        if (cached != null) {
+            val result = if (cached.youtubeKey.isNullOrBlank()) {
+                FullMovieResult.NotFound
+            } else {
+                when (val checked = verifyFullMovie(cached.youtubeKey)) {
+                    is VerifyOutcome.Good -> checked.found
+                    is VerifyOutcome.Bad -> {
+                        // Video gone / private / not embeddable any more —
+                        // clear the shared row so it is not served again.
+                        try {
+                            FullMoviesApi.upsertCached(
+                                cached.copy(youtubeKey = null, durationSeconds = 0)
+                            )
+                        } catch (_: Exception) {
+                        }
+                        FullMovieResult.NotFound
+                    }
+                    // Could not check (no key / offline) — trust the
+                    // cached row; the in-app player handles playback.
+                    is VerifyOutcome.Unknown -> FullMovieResult.Found(
+                        youtubeKey = cached.youtubeKey,
+                        channelName = cached.channelName,
+                        channelId = cached.channelId,
+                        durationSeconds = cached.durationSeconds.toLong()
+                    )
+                }
+            }
+            putCachedFullMovie(tmdbId, result)
+            return result
+        }
+        // No shared row yet — resolve via the API. searchFullMovie
+        // returns null when it COULD NOT search at all (device search
+        // budget spent / no key / network fail): that returns NotFound
+        // WITHOUT writing anything, so a later visit retries instead of
+        // poisoning the shared cache with a false "not found".
+        val searched = searchFullMovie(title, year) ?: return FullMovieResult.NotFound
+        val found = searched as? FullMovieResult.Found
+        val result = searched
+        try {
+            FullMoviesApi.upsertCached(
+                FullMovieCacheRow(
+                    tmdbId = tmdbId,
+                    title = title,
+                    youtubeKey = found?.youtubeKey,
+                    channelId = found?.channelId ?: "",
+                    channelName = found?.channelName ?: "",
+                    durationSeconds = (found?.durationSeconds ?: 0).toInt()
+                )
+            )
+        } catch (_: Exception) {
+        }
+        putCachedFullMovie(tmdbId, result)
+        return result
+    }
+
+    /** Verdict of a videos.list check on one video id. */
+    private sealed interface VerifyOutcome {
+        data class Good(val found: FullMovieResult.Found) : VerifyOutcome
+        object Bad : VerifyOutcome
+        object Unknown : VerifyOutcome
+    }
+
+    /** 1-unit check: embeddable + public + full-length + official channel. */
+    private fun verifyFullMovie(videoKey: String): VerifyOutcome {
+        val body = get(
+            "/videos",
+            "part" to "snippet,contentDetails,status",
+            "id" to videoKey
+        ) ?: return VerifyOutcome.Unknown
+        val video = try {
+            json.decodeFromString<YtVideosResponse>(body).items.firstOrNull()
+        } catch (_: Exception) {
+            null
+        } ?: return VerifyOutcome.Bad // Video removed / id invalid.
+        val seconds = parseDurationSeconds(video.contentDetails?.duration)
+        if (video.status?.embeddable != true) return VerifyOutcome.Bad
+        val privacy = video.status?.privacyStatus
+        if (privacy != null && privacy != "public") return VerifyOutcome.Bad
+        if (seconds < FULL_MOVIE_MIN_SECONDS) return VerifyOutcome.Bad
+        if (!isOfficialChannel(video.snippet.channelTitle)) return VerifyOutcome.Bad
+        return VerifyOutcome.Good(
+            FullMovieResult.Found(
+                youtubeKey = video.id,
+                channelName = video.snippet.channelTitle,
+                channelId = video.snippet.channelId,
+                durationSeconds = seconds
+            )
+        )
+    }
+
+    /**
+     * One search.list call (100 units) for "<title> <year> full movie",
+     * restricted to long embeddable videos, then a batched 1-unit
+     * videos.list verify of the best candidates.
+     * Returns [FullMovieResult.NotFound] when the search ran and nothing
+     * official, embeddable and full-length was found, and null when the
+     * search could not run at all (budget spent / no key / network fail)
+     * — the caller must not cache a null outcome.
+     */
+    private fun searchFullMovie(title: String, year: String?): FullMovieResult? {
+        if (!trySpendSearch()) return null
+        val query = buildString {
+            append('"').append(title.trim()).append('"')
+            if (!year.isNullOrBlank()) append(' ').append(year)
+            append(" full movie")
+        }
+        val body = get(
+            "/search",
+            "part" to "snippet",
+            "type" to "video",
+            "videoDuration" to "long",
+            "videoEmbeddable" to "true",
+            "q" to query,
+            "order" to "relevance",
+            "maxResults" to "10"
+        ) ?: return null
+        val candidates = try {
+            json.decodeFromString<YtSearchResponse>(body).items
+        } catch (_: Exception) {
+            emptyList()
+        }
+        // The video must actually be presented as a full movie, on an
+        // official channel, and its title must contain a distinctive
+        // word of the movie title (guards against same-name mismatches).
+        val firstWord = title.trim().split(Regex("\\s+"))
+            .firstOrNull { it.length >= 3 && !it.equals("the", ignoreCase = true) }
+            ?.lowercase(Locale.US)
+        val official = candidates.filter { item ->
+            val t = item.snippet.title
+            isOfficialChannel(item.snippet.channelTitle) &&
+                (t.contains("full movie", ignoreCase = true) ||
+                    t.contains("full film", ignoreCase = true) ||
+                    t.contains("full length", ignoreCase = true)) &&
+                (firstWord == null || t.lowercase(Locale.US).contains(firstWord))
+        }
+        if (official.isEmpty()) return FullMovieResult.NotFound
+        // Prefer a candidate whose title carries the release year, then
+        // verify up to 5 in one batched videos.list call (1 unit).
+        val ordered = official.sortedByDescending { item ->
+            if (!year.isNullOrBlank() &&
+                item.snippet.title.contains(year, ignoreCase = true)
+            ) 1 else 0
+        }.take(5)
+        val ids = ordered.mapNotNull { it.id.videoId }
+        if (ids.isEmpty()) return FullMovieResult.NotFound
+        val verifyBody = get(
+            "/videos",
+            "part" to "snippet,contentDetails,status",
+            "id" to ids.joinToString(",")
+        ) ?: return null // Could not verify — do not cache a false negative.
+        val videos = try {
+            json.decodeFromString<YtVideosResponse>(verifyBody).items
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val byId = videos.associateBy { it.id }
+        for (candidate in ordered) {
+            val video = byId[candidate.id.videoId] ?: continue
+            val seconds = parseDurationSeconds(video.contentDetails?.duration)
+            if (video.status?.embeddable != true) continue
+            val privacy = video.status?.privacyStatus
+            if (privacy != null && privacy != "public") continue
+            if (seconds < FULL_MOVIE_MIN_SECONDS) continue
+            if (!isOfficialChannel(video.snippet.channelTitle)) continue
+            return FullMovieResult.Found(
+                youtubeKey = video.id,
+                channelName = video.snippet.channelTitle,
+                channelId = video.snippet.channelId,
+                durationSeconds = seconds
+            )
+        }
+        return FullMovieResult.NotFound
+    }
+
+    private fun getCachedFullMovie(tmdbId: Int): FullMovieResult? {
+        val prefs = cachePrefs() ?: return null
+        val key = "fullmovie_$tmdbId"
+        val savedAt = prefs.getLong("${key}_at", 0L)
+        if (savedAt == 0L || System.currentTimeMillis() - savedAt > FULL_MOVIE_CACHE_TTL_MS) {
+            return null
+        }
+        val raw = prefs.getString(key, null) ?: return null
+        if (raw == "NONE") return FullMovieResult.NotFound
+        return try {
+            json.decodeFromString<FullMovieResult.Found>(raw)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun putCachedFullMovie(tmdbId: Int, result: FullMovieResult) {
+        val prefs = cachePrefs() ?: return
+        val key = "fullmovie_$tmdbId"
+        val raw = when (result) {
+            is FullMovieResult.Found -> try {
+                json.encodeToString(result)
+            } catch (_: Exception) {
+                return
+            }
+            FullMovieResult.NotFound -> "NONE"
+        }
+        prefs.edit().putString(key, raw)
+            .putLong("${key}_at", System.currentTimeMillis()).apply()
+    }
+
     // ------------------------------------------------------------------
     // Artists
     // ------------------------------------------------------------------
@@ -531,11 +800,18 @@ data class YtStatistics(
 )
 
 @Serializable
+data class YtVideoStatus(
+    val embeddable: Boolean = false,
+    @SerialName("privacyStatus") val privacyStatus: String? = null
+)
+
+@Serializable
 data class YtVideo(
     val id: String = "",
     val snippet: YtSnippet = YtSnippet(),
     val contentDetails: YtContentDetails? = null,
-    val statistics: YtStatistics? = null
+    val statistics: YtStatistics? = null,
+    val status: YtVideoStatus? = null
 )
 
 @Serializable

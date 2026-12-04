@@ -731,6 +731,11 @@ private fun MainNav(
                             openVideoInApp("https://www.youtube.com/watch?v=${video.key}")
                         }
                     },
+                    onWatchFullMovie = { youtubeKey ->
+                        // Full movie plays straight in the app's own
+                        // YouTube player (stream only, no download).
+                        navController.navigate("player/$youtubeKey")
+                    },
                     onImageClick = { imageUrl ->
                         navController.navigate("image/${Uri.encode(imageUrl)}")
                     },
