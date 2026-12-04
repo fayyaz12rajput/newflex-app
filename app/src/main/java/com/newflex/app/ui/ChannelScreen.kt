@@ -4,6 +4,7 @@ import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,9 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -37,7 +42,7 @@ import coil.compose.AsyncImage
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.YouTubeApi
 import com.newflex.app.data.YtChannel
-import com.newflex.app.ui.theme.NewFlexBackground
+import com.newflex.app.ui.theme.NewFlexNavy
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexViolet
@@ -67,11 +72,12 @@ fun ChannelScreen(channelId: String, onBack: () -> Unit) {
     // Tap a video/song to play it inline, right there in the list.
     val togglePlay: (ReleaseItem) -> Unit = { item ->
         val key = item.youtubeKey
-        if (key.isNullOrBlank()) return@togglePlay
-        if (playingKey == key) {
-            playingKey = null
-        } else {
-            playInlineWithInterstitial(activity) { playingKey = key }
+        if (!key.isNullOrBlank()) {
+            if (playingKey == key) {
+                playingKey = null
+            } else {
+                playInlineWithInterstitial(activity) { playingKey = key }
+            }
         }
     }
 
@@ -92,9 +98,28 @@ fun ChannelScreen(channelId: String, onBack: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(NewFlexBackground)
+            .background(NewFlexNavy)
     ) {
-        TopBar(title = "Channel", onBackClick = onBack)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    tint = NewFlexWhite
+                )
+            }
+            Text(
+                text = "Channel",
+                color = NewFlexWhite,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
         when {
             loading -> Box(
                 modifier = Modifier.fillMaxSize(),
