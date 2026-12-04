@@ -17,13 +17,15 @@ import java.util.concurrent.TimeUnit
  * Public profiles — Supabase table `public.profiles` in the SAME project
  * as the app's auth (ptqabjgwahcomvvbftdk):
  *   user_id uuid primary key, name text, country text, bio text,
- *   avatar_url text, greeting text, updated_at timestamptz.
+ *   avatar_url text, greeting text, updated_at timestamptz, plus
+ *   youtube_url, facebook_url, instagram_url, tiktok_url, website_url.
  * RLS: anyone can read; the owner can insert/update their own row.
  *
  * A public profile NEVER contains phone or email — those stay in
  * user_metadata and are visible only to the owner on their own profile.
- * Social links are not in this table (see the note on the fields below);
- * the public profile shows them only if they are ever added as columns.
+ * Social links live in the youtube_url, facebook_url, instagram_url,
+ * tiktok_url and website_url columns (added by
+ * supabase/profiles-social-columns.sql) and are written on every save.
  *
  * The app writes/updates the public row whenever the user saves their
  * profile. Users who never re-save have no public row — their public
@@ -43,8 +45,9 @@ data class PublicProfileRow(
     @SerialName("avatar_url") val avatarUrl: String = "",
     val greeting: String = "",
     @SerialName("updated_at") val updatedAt: String = "",
-    // Social links are NOT columns of public.profiles — these stay blank
-    // unless the columns are added later; the UI hides the social row then.
+    // Social links — columns of public.profiles (see
+    // supabase/profiles-social-columns.sql); the UI hides the social row
+    // when all of them are blank.
     @SerialName("youtube_url") val youtubeUrl: String = "",
     @SerialName("facebook_url") val facebookUrl: String = "",
     @SerialName("instagram_url") val instagramUrl: String = "",
@@ -122,9 +125,9 @@ object ProfilesApi {
     }
 
     /**
-     * Creates or updates the caller's public profile row. Best effort —
-     * returns false on failure; the profile save in the app does not
-     * depend on it. Social links are NOT sent (no such columns).
+     * Creates or updates the caller's public profile row, including the
+     * social links. Best effort — returns false on failure; the profile
+     * save in the app does not depend on it.
      */
     fun upsertPublicProfile(accessToken: String, profile: PublicProfile): Boolean {
         val payload = "{\"user_id\":\"${profile.userId}\"," +
@@ -133,6 +136,11 @@ object ProfilesApi {
             "\"bio\":\"${clean(profile.bio)}\"," +
             "\"avatar_url\":\"${clean(profile.avatarUrl)}\"," +
             "\"greeting\":\"${clean(profile.greeting.ifBlank { DEFAULT_GREETING })}\"," +
+            "\"youtube_url\":\"${clean(profile.youtubeUrl)}\"," +
+            "\"facebook_url\":\"${clean(profile.facebookUrl)}\"," +
+            "\"instagram_url\":\"${clean(profile.instagramUrl)}\"," +
+            "\"tiktok_url\":\"${clean(profile.tiktokUrl)}\"," +
+            "\"website_url\":\"${clean(profile.websiteUrl)}\"," +
             "\"updated_at\":\"${nowIso()}\"}"
         val url = "${SupabaseAuth.restBaseUrl}/rest/v1/profiles" +
             "?on_conflict=user_id"

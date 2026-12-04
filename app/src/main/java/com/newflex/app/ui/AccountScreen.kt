@@ -331,7 +331,12 @@ fun AccountScreen(
                                 country = country,
                                 bio = bio.trim(),
                                 avatarUrl = avatarUrl,
-                                greeting = greeting.trim().ifBlank { DEFAULT_GREETING }
+                                greeting = greeting.trim().ifBlank { DEFAULT_GREETING },
+                                youtubeUrl = youtube.trim(),
+                                facebookUrl = facebook.trim(),
+                                instagramUrl = instagram.trim(),
+                                tiktokUrl = tiktok.trim(),
+                                websiteUrl = website.trim()
                             )
                         )
                     }
@@ -1002,7 +1007,7 @@ fun AccountScreen(
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Movie & TV data: TMDB • Music: Apple Music",
+            text = "Movie & TV data: TMDB • Music: YouTube",
             color = NewFlexMuted,
             fontSize = 12.sp
         )
