@@ -185,9 +185,9 @@ fun ReleaseRowSection(
     items: List<ReleaseItem>,
     onItemClick: (ReleaseItem) -> Unit,
     onSeeAll: (() -> Unit)? = null,
-    /** The youtubeKey currently playing inline in this row (music). */
+    /** The youtubeKey currently playing audio-only in this row (music). */
     playingKey: String? = null,
-    /** When set, taps on items with a youtubeKey play inline instead of opening the detail. */
+    /** When set, taps on items with a youtubeKey play audio-only instead of opening the detail. */
     onPlayClick: ((ReleaseItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
