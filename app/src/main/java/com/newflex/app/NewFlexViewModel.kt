@@ -149,14 +149,23 @@ class NewFlexViewModel : ViewModel() {
     // ---- Music tab (YouTube only) ----
     private val _topSongs = MutableStateFlow<List<ReleaseItem>>(emptyList())
     val topSongs: StateFlow<List<ReleaseItem>> = _topSongs.asStateFlow()
+    /** Pakistan music chart (region PK) — Pakistani songs. */
+    private val _topPakistan = MutableStateFlow<List<ReleaseItem>>(emptyList())
+    val topPakistan: StateFlow<List<ReleaseItem>> = _topPakistan.asStateFlow()
+    /** India music chart (region IN) — Indian / Bollywood songs. */
+    private val _topIndia = MutableStateFlow<List<ReleaseItem>>(emptyList())
+    val topIndia: StateFlow<List<ReleaseItem>> = _topIndia.asStateFlow()
     private val _musicLoading = MutableStateFlow(false)
     val musicLoading: StateFlow<Boolean> = _musicLoading.asStateFlow()
     private val _musicArtists = MutableStateFlow<List<MusicArtist>>(emptyList())
     val musicArtists: StateFlow<List<MusicArtist>> = _musicArtists.asStateFlow()
 
     /** Music genre categories — each becomes its own horizontal song row
-     *  on the Music screen (no chips). Sourced from YouTube, not iTunes. */
+     *  on the Music screen (no chips). Sourced from YouTube, not iTunes.
+     *  Pakistani, Bollywood (Indian) and Punjabi come FIRST so they are
+     *  visible at the top of the Moods & Genres shelf. */
     val musicGenres: List<String> = listOf(
+        "Pakistani", "Bollywood", "Punjabi",
         "Pop", "Hip-Hop/Rap", "Rock", "R&B/Soul", "Dance",
         "Electronic", "Latin", "Country", "K-Pop"
     )
@@ -431,9 +440,12 @@ class NewFlexViewModel : ViewModel() {
             _musicLoading.value = true
             val home = withContext(Dispatchers.IO) { YouTubeApi.musicHome() }
             _topSongs.value = home.topSongs
+            _topPakistan.value = home.topPakistan
+            _topIndia.value = home.topIndia
             _musicArtists.value = home.artists
             _newAlbums.value = home.newReleases
-            (home.topSongs + home.newReleases).forEach { musicCache[it.id] = it }
+            (home.topSongs + home.topPakistan + home.topIndia + home.newReleases)
+                .forEach { musicCache[it.id] = it }
             _musicLoading.value = false
             // Genre rows, one cached search each, in section order.
             val sections = withContext(Dispatchers.IO) {

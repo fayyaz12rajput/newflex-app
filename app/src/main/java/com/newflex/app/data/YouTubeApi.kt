@@ -35,8 +35,12 @@ import java.util.concurrent.TimeUnit
  *   main lists use 1-unit calls only: most-popular music videos,
  *   channel details, and uploads playlists.
  * - A per-device daily guard caps search spending at 1,500 units/day
- *   (9 genre rows = 900 on a cold first open); when the cap is hit the
- *   app serves the disk cache instead of calling search again.
+ *   (12 genre rows = 1,200 on a cold first open); when the cap is hit
+ *   the app serves the disk cache instead of calling search again.
+ * - The Music charts are region-based: the main chart is US (English),
+ *   and the Pakistan (PK) and India (IN) charts are fetched the same
+ *   cheap way (1 unit each) so Pakistani, Indian and Punjabi songs
+ *   appear alongside the English ones instead of only English songs.
  * - The API exposes no verified-badge field, so "official" means the
  *   channel looks official: its name ends with "- Topic" (YouTube's
  *   auto-generated artist channels) or contains "VEVO" / "Official".
@@ -72,23 +76,36 @@ object YouTubeApi {
     // Public entry points
     // ------------------------------------------------------------------
 
-    /** Top songs + top artists + new releases, in one cheap pass. */
+    /** Top songs + top artists + new releases, in one cheap pass.
+     *  Also fetches the Pakistan (PK) and India (IN) music charts the
+     *  same cheap way (1 unit each) — the main chart is US-only, which
+     *  is why Music used to show English songs only. */
     fun musicHome(): MusicHomeData {
         val top = mostPopularMusic()
         val artists = topArtists(top)
         val releases = newReleaseMusic(top)
-        return MusicHomeData(topSongs = top, artists = artists, newReleases = releases)
+        return MusicHomeData(
+            topSongs = top,
+            artists = artists,
+            newReleases = releases,
+            topPakistan = mostPopularMusic("PK"),
+            topIndia = mostPopularMusic("IN")
+        )
     }
 
-    /** Most-played music videos right now (1 unit, cached 6 h). */
-    fun mostPopularMusic(): List<ReleaseItem> {
-        getCachedSongs("top_music", TOP_TTL_MS)?.let { return it }
+    /** Most-played music videos right now, for one region (1 unit,
+     *  cached 6 h). Default "US" is the English chart; "PK" is the
+     *  Pakistan chart and "IN" the India chart. */
+    fun mostPopularMusic(regionCode: String = "US"): List<ReleaseItem> {
+        val cacheKey = if (regionCode == "US") "top_music"
+            else "top_music_" + regionCode.lowercase(Locale.US)
+        getCachedSongs(cacheKey, TOP_TTL_MS)?.let { return it }
         val body = get(
             "/videos",
             "part" to "snippet,contentDetails,statistics",
             "chart" to "mostPopular",
             "videoCategoryId" to MUSIC_CATEGORY_ID,
-            "regionCode" to "US",
+            "regionCode" to regionCode,
             "maxResults" to "25"
         ) ?: return emptyList()
         val items = try {
@@ -96,7 +113,7 @@ object YouTubeApi {
         } catch (_: Exception) {
             emptyList()
         }
-        if (items.isNotEmpty()) putCachedSongs("top_music", items)
+        if (items.isNotEmpty()) putCachedSongs(cacheKey, items)
         return items
     }
 
@@ -129,12 +146,15 @@ object YouTubeApi {
      * One genre's songs (search.list = 100 units, cached 24 h, capped by
      * the per-device daily search budget). Results prefer official
      * artist channels; when none match, the raw results are used.
+     * Regional genres (Pakistani / Punjabi / Bollywood) search with
+     * their region code (PK / IN) so the results are actually from
+     * that region instead of global/US results.
      */
     fun genreSection(genre: String): List<ReleaseItem> {
         val key = "genre_" + genre.lowercase(Locale.US).replace("[^a-z0-9]".toRegex(), "_")
         getCachedSongs(key, GENRE_TTL_MS)?.let { return it }
         val query = GENRE_QUERIES[genre] ?: "$genre official music video"
-        val items = searchVideos(query, "viewCount", 12)
+        val items = searchVideos(query, "viewCount", 12, GENRE_REGIONS[genre])
         if (items.isNotEmpty()) putCachedSongs(key, items)
         return items
     }
@@ -554,17 +574,23 @@ object YouTubeApi {
     // Search (100 units a call — cached, budget-guarded)
     // ------------------------------------------------------------------
 
-    private fun searchVideos(query: String, order: String, maxResults: Int): List<ReleaseItem> {
+    private fun searchVideos(
+        query: String,
+        order: String,
+        maxResults: Int,
+        regionCode: String? = null
+    ): List<ReleaseItem> {
         if (!trySpendSearch()) return emptyList()
-        val body = get(
-            "/search",
+        val params = mutableListOf(
             "part" to "snippet",
             "type" to "video",
             "videoCategoryId" to MUSIC_CATEGORY_ID,
             "q" to query,
             "order" to order,
             "maxResults" to maxResults.toString()
-        ) ?: return emptyList()
+        )
+        if (!regionCode.isNullOrBlank()) params += "regionCode" to regionCode
+        val body = get("/search", *params.toTypedArray()) ?: return emptyList()
         val items = try {
             json.decodeFromString<YtSearchResponse>(body).items
                 .mapNotNull { it.toReleaseItem() }
@@ -787,6 +813,9 @@ object YouTubeApi {
     }
 
     private val GENRE_QUERIES = mapOf(
+        "Pakistani" to "pakistani songs official music video",
+        "Bollywood" to "bollywood songs official music video",
+        "Punjabi" to "punjabi songs official music video",
         "Pop" to "pop music official video",
         "Hip-Hop/Rap" to "hip hop rap official music video",
         "Rock" to "rock official music video",
@@ -797,13 +826,25 @@ object YouTubeApi {
         "Country" to "country music official video",
         "K-Pop" to "k-pop official music video"
     )
+
+    /** Region for the regional genres — search is restricted to that
+     *  region so the row shows songs from there, not global results. */
+    private val GENRE_REGIONS = mapOf(
+        "Pakistani" to "PK",
+        "Punjabi" to "PK",
+        "Bollywood" to "IN"
+    )
 }
 
-/** Top songs + artists + new releases, fetched in one cheap pass. */
+/** Top songs + artists + new releases, fetched in one cheap pass.
+ *  [topPakistan] / [topIndia] are the Pakistan and India music charts
+ *  (same 1-unit most-popular call, region PK / IN). */
 data class MusicHomeData(
     val topSongs: List<ReleaseItem>,
     val artists: List<MusicArtist>,
-    val newReleases: List<ReleaseItem>
+    val newReleases: List<ReleaseItem>,
+    val topPakistan: List<ReleaseItem> = emptyList(),
+    val topIndia: List<ReleaseItem> = emptyList()
 )
 
 /** Metadata shown above the in-app player (videos.list, 1 unit). */
