@@ -52,7 +52,18 @@ android {
     // same signature, so the app can update itself in place — no uninstall
     // needed between versions. When the properties are absent (e.g. a local
     // debug build) the release build simply stays unsigned.
-    val releaseStoreFile = project.findProperty("RELEASE_STORE_FILE") as? String
+    //
+    // CI contract: the workflow decodes the release keystore to
+    // <repo-root>/release.keystore and passes the keystore credentials as
+    // Gradle properties (-PRELEASE_STORE_PASSWORD, -PRELEASE_KEY_ALIAS,
+    // -PRELEASE_KEY_PASSWORD). If RELEASE_STORE_FILE is not passed, fall back
+    // to that decoded keystore so the release build is signed whenever the
+    // keystore is present. Without a signing config, AGP still exits 0 but
+    // writes app-release-unsigned.apk instead of app-release.apk, and the
+    // upload/publish steps (which expect app-release.apk) fail with
+    // "No files were found with the provided path".
+    val releaseStoreFile = (project.findProperty("RELEASE_STORE_FILE") as? String)
+        ?: if (file("../release.keystore").exists()) "../release.keystore" else null
     if (releaseStoreFile != null) {
         signingConfigs {
             create("release") {
