@@ -5,6 +5,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Firebase Analytics (Google services plugin) — applied only when the
+// Firebase config file exists, so the build stays green without it.
+// google-services.json is committed in app/ for the "New Flex" Firebase
+// project (new-flex-98d76), linked to the GA4 property G-SGW0T0SS90.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.newflex.app"
     compileSdk = 36
@@ -112,6 +120,12 @@ dependencies {
     // Google User Messaging Platform — consent form for ads (first launch
     // + "Privacy settings" on the Account screen)
     implementation("com.google.android.ump:user-messaging-platform:3.0.0")
+
+// Firebase Analytics — reports app usage into the "New Flex" GA4
+// property (same property as the website). Version managed by the
+// Firebase BOM; only active when google-services.json is present.
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-analytics-ktx")
 
     // Chrome Custom Tabs — website and social links open in real Chrome
     // inside the app. YouTube videos NEVER use this: they play in the
