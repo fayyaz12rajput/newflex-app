@@ -106,8 +106,9 @@ object ProfilesApi {
         userId = userId, name = name, country = country, bio = bio,
         avatarUrl = avatarUrl, greeting = greeting, updatedAt = updatedAt,
         youtubeUrl = youtubeUrl, facebookUrl = facebookUrl,
-        instagramUrl = instagramUrl, tiktokUrl = tiktokUrl, websiteUrl = websiteUrl,
-        email = email, lastSeen = lastSeen
+        instagramUrl = instagramUrl, tiktokUrl = tiktokUrl, websiteUrl = websiteUrl
+        // email / lastSeen stay at their defaults ("", null): the
+        // Firestore doc has no email/last_seen columns.
     )
 
     /** One public profile, or null when the user never saved one. */

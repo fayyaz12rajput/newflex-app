@@ -88,7 +88,8 @@ object FullMoviesApi {
     fun upsertCached(row: FullMovieCacheRow): Boolean {
         // A null youtube_key means "checked, not found" — Firestore
         // stores null map values as null fields, so a later read can
-        // tell "checked" from "never checked".
+        // tell "checked" from "never checked". (The map is typed
+        // <String, Any?> for that null, so it is cast for set().)
         val fields = hashMapOf<String, Any?>(
             "tmdb_id" to row.tmdbId,
             "title" to clean(row.title),
@@ -99,9 +100,11 @@ object FullMoviesApi {
             "checked_at" to nowIso()
         )
         return try {
+            @Suppress("UNCHECKED_CAST")
+            val data = fields as Map<String, Any>
             Tasks.await(
                 db.collection("full_movies").document(row.tmdbId.toString())
-                    .set(fields, SetOptions.merge()),
+                    .set(data, SetOptions.merge()),
                 30, TimeUnit.SECONDS
             )
             true
