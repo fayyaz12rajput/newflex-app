@@ -37,10 +37,12 @@ import java.util.concurrent.TimeUnit
  * - A per-device daily guard caps search spending at 1,500 units/day
  *   (12 genre rows = 1,200 on a cold first open); when the cap is hit
  *   the app serves the disk cache instead of calling search again.
- * - The Music charts are region-based: the main chart is US (English),
- *   and the Pakistan (PK) and India (IN) charts are fetched the same
- *   cheap way (1 unit each) so Pakistani, Indian and Punjabi songs
- *   appear alongside the English ones instead of only English songs.
+ * - The Music charts are region-based: no single fixed query or
+ *   region limits the Music list — the main list combines the
+ *   most-popular music charts of the US, Pakistan, India and UK
+ *   (1 unit each), so Pakistani, Indian, Punjabi, English and other
+ *   songs all appear together. The Pakistan (PK) and India (IN)
+ *   charts are also shown as their own rows for browsing.
  * - The API exposes no verified-badge field, so "official" means the
  *   channel looks official: its name ends with "- Topic" (YouTube's
  *   auto-generated artist channels) or contains "VEVO" / "Official".
@@ -77,11 +79,12 @@ object YouTubeApi {
     // ------------------------------------------------------------------
 
     /** Top songs + top artists + new releases, in one cheap pass.
-     *  Also fetches the Pakistan (PK) and India (IN) music charts the
-     *  same cheap way (1 unit each) — the main chart is US-only, which
-     *  is why Music used to show English songs only. */
+     *  The top songs are ALL regions' charts combined (see
+     *  [mostPopularMusicAll]) — no single fixed query or region
+     *  limits the list — plus the Pakistan (PK) and India (IN)
+     *  charts as their own rows for browsing. */
     fun musicHome(): MusicHomeData {
-        val top = mostPopularMusic()
+        val top = mostPopularMusicAll()
         val artists = topArtists(top)
         val releases = newReleaseMusic(top)
         return MusicHomeData(
@@ -91,6 +94,36 @@ object YouTubeApi {
             topPakistan = mostPopularMusic("PK"),
             topIndia = mostPopularMusic("IN")
         )
+    }
+
+    /** Regions whose music charts are combined into the main Music
+     *  list — US (English), Pakistan, India and UK. */
+    private val MUSIC_CHART_REGIONS = listOf("US", "PK", "IN", "GB")
+
+    /**
+     * The main Music list: the most-popular music charts of ALL chart
+     * regions combined (1 unit per region, each chart cached 6 h).
+     * There is NO single fixed search query limiting it — the charts
+     * are interleaved round-robin (top song of each region, then the
+     * 2nd, ...) and de-duplicated, so Pakistani, Indian, Punjabi,
+     * English and other countries' songs all appear in the one list.
+     */
+    fun mostPopularMusicAll(): List<ReleaseItem> {
+        getCachedSongs("top_music_all", TOP_TTL_MS)?.let { return it }
+        val charts = MUSIC_CHART_REGIONS.map { mostPopularMusic(it) }
+        val merged = ArrayList<ReleaseItem>()
+        val seen = HashSet<String>()
+        val maxLen = charts.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (chart in charts) {
+                val item = chart.getOrNull(i) ?: continue
+                if (seen.add(item.id)) merged += item
+                if (merged.size >= 50) break
+            }
+            if (merged.size >= 50) break
+        }
+        if (merged.isNotEmpty()) putCachedSongs("top_music_all", merged)
+        return merged
     }
 
     /** Most-played music videos right now, for one region (1 unit,
@@ -136,10 +169,11 @@ object YouTubeApi {
         return items
     }
 
-    /** Today's new music (for the bell / Notifications screen). */
+    /** Today's new music (for the bell / Notifications screen) —
+     *  from the combined all-regions list, not one region only. */
     fun todayMusicReleases(): List<ReleaseItem> {
         val today = TmdbApi.todayIso()
-        return mostPopularMusic().filter { it.releaseDate == today }
+        return mostPopularMusicAll().filter { it.releaseDate == today }
     }
 
     /**

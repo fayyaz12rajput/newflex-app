@@ -49,10 +49,12 @@ import com.newflex.app.ui.theme.NewFlexWhite
  * natively inside New Flex (NOT the YT Music app, NOT a youtube.com/music
  * WebView embed). Sections in YT Music home order: Quick Picks, Charts,
  * Top in Pakistan, Top in India, New Releases, Top Channels, then
- * Moods & Genres (one horizontal row per genre). The Charts row is the
- * US chart (English); the Pakistan and India rows are those regions'
- * own music charts, and the Moods & Genres shelf starts with
- * Pakistani, Bollywood and Punjabi rows — so Music is not English-only.
+ * Moods & Genres (one horizontal row per genre). The Charts row mixes
+ * the US, Pakistan, India and UK music charts together — no single
+ * fixed query limits it, so Pakistani, Indian, Punjabi, English and
+ * other songs all appear in the one list; the Pakistan and India rows
+ * are those regions' own charts, and the Moods & Genres shelf starts
+ * with Pakistani, Bollywood and Punjabi rows for browsing by category.
  * Every section is a stacked category section with a horizontal
  * scrolling row underneath — no chips, no single song list. All data comes
  * from the YouTube Data API (official artist channels); tapping a song
