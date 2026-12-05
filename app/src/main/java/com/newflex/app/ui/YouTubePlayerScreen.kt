@@ -542,6 +542,12 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
  * Note: the "?si=..." token in a copied Share > Embed snippet is a
  * per-video share token for that one video — it is NOT copied here,
  * because it does not belong to any other video.
+ *
+ * Patch 21 — playsinline=1: without it, the player leaves the
+ * inline box and detours through fullscreen on Android; on this
+ * phone that detour loses the picture — the sound keeps playing
+ * over a black box. playsinline=1 keeps the video rendering
+ * inline in the box, where the user can see it.
  */
 private const val EMBED_ORIGIN = "https://com.newflex.app"
 
@@ -556,7 +562,7 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}" +
         "iframe{width:100%;height:100%;border:0;display:block}</style></head><body>" +
         "<iframe src=\"https://www.youtube.com/embed/" + id +
-        "?autoplay=1&amp;rel=0&amp;origin=" + EMBED_ORIGIN + "\"" +
+        "?autoplay=1&amp;rel=0&amp;playsinline=1&amp;origin=" + EMBED_ORIGIN + "\"" +
         " allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\"" +
         " referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>" +
         "</body></html>"
@@ -564,4 +570,3 @@ private fun youtubeEmbedHtml(videoKey: String): String {
 
 private fun youtubeWatchUrl(videoKey: String): String =
     "https://www.youtube.com/watch?v=" + "${safeVideoKey(videoKey)}"
-

@@ -13,6 +13,7 @@
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
+        android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="New Flex"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -26,7 +27,7 @@
             android:value="ca-app-pub-7211548122441212~8803795426" />
         <!-- Resolve AD_SERVICES_CONFIG conflict: AdMob (play-services-ads-lite)
              and Firebase Analytics (play-services-measurement-api) both declare
-             this property. Keep AdMob's value — ads are the app's monetization,
+             this property. Keep AdMob's value - ads are the app's monetization,
              and the AdMob config is the one the app's ad setup depends on. -->
         <property
             android:name="android.adservices.AD_SERVICES_CONFIG"
@@ -35,6 +36,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:hardwareAccelerated="true"
             android:theme="@style/Theme.NewFlex"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
