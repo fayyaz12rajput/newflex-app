@@ -63,8 +63,8 @@ object SupabaseAuth {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
     private val jsonMedia = "application/json".toMediaType()
@@ -137,6 +137,42 @@ object SupabaseAuth {
         }
     }
 
+    /**
+     * Runs a network call, retrying transient connection failures.
+     * On slow mobile data the first attempt can fail while the
+     * server is fine — a retry (or two) is often enough. Only
+     * IOExceptions are retried (an HTTP error is an answer, not a
+     * retry). Auth calls run on Dispatchers.IO, so the short sleep
+     * between attempts never blocks the UI.
+     */
+    private fun <T> withRetry(attempts: Int = 3, block: () -> T): T {
+        var lastError: java.io.IOException? = null
+        repeat(attempts) { attempt ->
+            try {
+                return block()
+            } catch (e: java.io.IOException) {
+                lastError = e
+                if (attempt < attempts - 1) Thread.sleep(1000L * (attempt + 1))
+            }
+        }
+        throw lastError ?: java.io.IOException("Network error")
+    }
+
+    /**
+     * Plain-language network error. A failed connect usually means the
+     * phone's network cannot reach Supabase — not a wrong password —
+     * so the message says to try Wi-Fi or another network.
+     */
+    private fun networkErrorMessage(e: Exception): String {
+        val detail = e.message ?: "could not reach the server"
+        return if (detail.contains("Failed to connect", ignoreCase = true)) {
+            "Network error: could not reach the server ($detail). " +
+                "Please try Wi-Fi or another network, then try again."
+        } else {
+            "Network error: $detail. Please check your connection."
+        }
+    }
+
     fun signUp(email: String, password: String, country: String, name: String = ""): AuthResult {
         val cleanEmail = email.trim()
         val cleanCountry = country.replace("\"", "").replace("\\", "")
@@ -149,7 +185,7 @@ object SupabaseAuth {
             .post(payload.toRequestBody(jsonMedia))
             .build()
         return try {
-            client.newCall(request).execute().use { response ->
+            withRetry { client.newCall(request).execute() }.use { response ->
                 val body = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
                     return AuthResult.Error(errorMessage(body, "Sign up failed. Please try again."))
@@ -164,7 +200,7 @@ object SupabaseAuth {
                 AuthResult.Success(user, access, refresh)
             }
         } catch (e: Exception) {
-            AuthResult.Error("Network error: ${e.message ?: "could not reach the server"}. Please check your connection.")
+            AuthResult.Error(networkErrorMessage(e))
         }
     }
 
@@ -174,7 +210,7 @@ object SupabaseAuth {
             .post(payload.toRequestBody(jsonMedia))
             .build()
         return try {
-            client.newCall(request).execute().use { response ->
+            withRetry { client.newCall(request).execute() }.use { response ->
                 val body = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
                     val msg = errorMessage(body, "Login failed. Please check your email and password.")
@@ -191,7 +227,7 @@ object SupabaseAuth {
                 AuthResult.Success(user, access, refresh)
             }
         } catch (e: Exception) {
-            AuthResult.Error("Network error: ${e.message ?: "could not reach the server"}. Please check your connection.")
+            AuthResult.Error(networkErrorMessage(e))
         }
     }
 
@@ -208,7 +244,7 @@ object SupabaseAuth {
             .post(payload.toRequestBody(jsonMedia))
             .build()
         return try {
-            client.newCall(request).execute().use { response ->
+            withRetry { client.newCall(request).execute() }.use { response ->
                 val body = response.body?.string() ?: ""
                 if (!response.isSuccessful) {
                     return AuthResult.Error(
@@ -224,7 +260,7 @@ object SupabaseAuth {
                 AuthResult.Success(user, access, refresh)
             }
         } catch (e: Exception) {
-            AuthResult.Error("Network error: ${e.message ?: "could not reach the server"}. Please check your connection.")
+            AuthResult.Error(networkErrorMessage(e))
         }
     }
 
