@@ -78,6 +78,10 @@ fun SearchScreen(
                 )
             }
         }
+        // Ad 1 of 2 in the page body (patch 18): banner ads live
+        // inside the body, scrolling with the content — never in
+        // the header or footer.
+        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         if (searching) {
             item {
                 Column(
@@ -117,6 +121,10 @@ fun SearchScreen(
                     }
                 })
             }
+        }
+        // Ad 2 of 2 in the page body (patch 18).
+        if (results.isNotEmpty()) {
+            item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }

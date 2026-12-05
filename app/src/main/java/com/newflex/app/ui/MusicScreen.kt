@@ -125,6 +125,10 @@ fun MusicScreen(
                 )
             }
         }
+        // Ad 1 of 2 in the page body (patch 18): banner ads live
+        // inside the body, scrolling with the content — never in
+        // the header or footer.
+        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         if (topSongs.isNotEmpty()) {
             item {
                 ReleaseRowSection(
@@ -175,6 +179,8 @@ fun MusicScreen(
                 }
             }
         }
+        // Ad 2 of 2 in the page body (patch 18).
+        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         // Moods & Genres — YT Music home's genre shelf: one horizontal
         // row per genre, each with its own heading.
         if (genreSections.any { it.second.isNotEmpty() }) {

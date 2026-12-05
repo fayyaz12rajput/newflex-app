@@ -159,6 +159,12 @@ fun PersonScreen(
                         )
                     }
                 }
+                // Ad 1 of 2 in the page body (patch 18): banner ads
+                // live inside the body, scrolling with the content —
+                // never in the header or footer.
+                if (state.movieCredits.isNotEmpty()) {
+                    item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                }
                 if (state.tvCredits.isNotEmpty()) {
                     item {
                         ReleaseRowSection(
@@ -169,6 +175,10 @@ fun PersonScreen(
                     }
                 }
             }
+        }
+        // Ad 2 of 2 in the page body (patch 18).
+        if (state.tvCredits.isNotEmpty() || state.movieCredits.isNotEmpty()) {
+            item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }

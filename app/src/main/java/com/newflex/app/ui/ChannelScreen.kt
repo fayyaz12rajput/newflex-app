@@ -211,6 +211,10 @@ fun ChannelScreen(channelId: String, onBack: () -> Unit) {
                             }
                         }
                     }
+                    // Ad 1 of 2 in the page body (patch 18):
+                    // banner ads live inside the body, scrolling with
+                    // the content — never in the header or footer.
+                    item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                     // The channel page leads with its releasing songs
                     // (the newest uploads, loaded by themselves) and
                     // then the rest of its videos, songs and audios —
@@ -251,6 +255,8 @@ fun ChannelScreen(channelId: String, onBack: () -> Unit) {
                             }
                         }
                     }
+                    // Ad 2 of 2 in the page body (patch 18).
+                    item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                     item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
             }

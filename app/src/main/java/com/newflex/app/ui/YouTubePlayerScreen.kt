@@ -67,28 +67,45 @@ private class PlayerFullscreenHandle {
  * on play. Videos still stream from YouTube (no downloading or
  * re-hosting).
  *
- * Playback is the plain YouTube embed opened as a real browser
- * view (patch 17, per Muhammad's instruction to set the video up
- * in a web browser view inside the app): the WebView loads the
- * embed page itself — https://www.youtube.com/embed/<videoId>... —
- * directly as its main frame with loadUrl, exactly as a browser
- * would open it. Patch 14 wrapped the same embed in a nested
- * <iframe> inside a local HTML page loaded with loadDataWithBaseURL;
- * on the phone that left a black, empty box on every video — the
- * local page "finished" instantly (so the spinner went away and no
- * error showed), while the nested iframe never rendered at all, and
- * the app could not even see the iframe failing. Loading the embed
- * as the main frame fixes that: onPageFinished / onReceivedError
- * now observe the real YouTube page, and there is no nested iframe
- * to silently stay black. There is NO IFrame Player API here — no
- * iframe_api script, no YT.Player, no JavaScript bridge back to
- * the app, no enablejsapi. The YouTube Data API v3 is ONLY for
- * video metadata (title, views, etc.) — it does NOT play video
- * streams, so playback never depends on it. If the embed page
- * itself fails to load, Retry reloads it, and "Open in browser
- * view" loads the full YouTube watch page
- * (https://www.youtube.com/watch?v=<videoId>) in the same WebView
- * — the video in a full browser view, with YouTube's own UI.
+ * Playback is a SIMPLE iframe - nothing else (patch 18, per
+ * Muhammad's instruction: simple iframe, no rocket science).
+ * The WebView loads a tiny local host page with
+ * loadDataWithBaseURL, and that page contains ONE plain
+ * <iframe src="https://www.youtube.com/embed/<videoId>..."> -
+ * exactly the standard Share > Embed snippet, no IFrame Player
+ * API, no iframe_api script, no YT.Player, no JavaScript bridge
+ * back to the app, no enablejsapi.
+ *
+ * Why this exact shape - YouTube Error 153 ("Video player
+ * configuration error", seen on the phone 2026-12-05):
+ * since July 2025 YouTube requires every embedded player to
+ * identify its embedder through the HTTP Referer header, and
+ * its player JS refuses with Error 153 when that identification
+ * is missing. Patch 17 loaded the embed page directly as the
+ * WebView's main frame with loadUrl - but the embed page is
+ * designed to run INSIDE an <iframe>, not as a top-level page:
+ * its player JS checks window !== window.top and shows
+ * Error 153 when loaded directly. A host page with no origin
+ * (about:blank) also sends no Referer, which is Error 153 too;
+ * and a host page claiming to BE youtube.com is Error 152.
+ * So the host page here has a real, plausible origin of its
+ * own - https://com.newflex.app (the app's own package) - as
+ * the loadDataWithBaseURL base URL, and the iframe carries
+ * referrerpolicy="strict-origin-when-cross-origin", so the
+ * embed request sends Referer: https://com.newflex.app/.
+ * The iframe src also carries origin=https://com.newflex.app
+ * and its & separators are escaped as &amp; (an unescaped &
+ * would be parsed as an HTML entity and corrupt the URL).
+ * The YouTube Data API v3 is ONLY for video metadata (title,
+ * views, etc.) - it does NOT play video streams, so playback
+ * never depends on it. All movie/TV data (titles, cast,
+ * photos, videos) comes from the TMDB API - the video keys
+ * played here are TMDB /videos results (site == "YouTube").
+ * If the embed page itself fails to load, Retry reloads it,
+ * and "Open in browser view" loads the full YouTube watch page
+ * (https://www.youtube.com/watch?v=<videoId>) in the same
+ * WebView - the video in a full browser view, with YouTube's
+ * own UI.
  *
  * Layout follows YouTube's own watch page: the video plays on top
  * (embedded IFrame player, rel=0, modestbranding=1, playsinline=1,
@@ -249,17 +266,24 @@ fun InlineYouTubePlayer(
                                             url.startsWith("https://m.youtube.com/") ||
                                             url.startsWith("https://consent.youtube.com/"))
                                     ) return false
-                                    // YouTube's consent interstitial loads
-                                    // on the main frame in some regions —
-                                    // blocking it stalls the embed.
+                                    // The host page itself: the simple
+                                    // iframe lives in a tiny local page
+                                    // whose origin is the app's own
+                                    // https://com.newflex.app (the
+                                    // loadDataWithBaseURL base URL) - it
+                                    // must load, or there is no iframe
+                                    // at all. YouTube's consent
+                                    // interstitial loads on the main
+                                    // frame in some regions - blocking
+                                    // it stalls the embed.
                                     return !(url.startsWith("https://www.youtube.com/embed/") ||
                                         url.startsWith("https://www.youtube-nocookie.com/embed/") ||
                                         url.startsWith("https://www.youtube.com/watch?v=") ||
                                         url.startsWith("https://consent.youtube.com/") ||
+                                        url == "https://com.newflex.app" ||
+                                        url == "https://com.newflex.app/" ||
                                         url == "https://www.youtube.com" ||
                                         url == "https://www.youtube.com/" ||
-                                        url == "https://www.youtube-nocookie.com" ||
-                                        url == "https://www.youtube-nocookie.com/" ||
                                         url == "about:blank" ||
                                         url.startsWith("data:"))
                                 }
@@ -297,20 +321,25 @@ fun InlineYouTubePlayer(
                             fullscreenHandle.hide = {
                                 (webChromeClient as? WebChromeClient)?.onHideCustomView()
                             }
-                            // Browser view: load the YouTube page
-                            // itself as the main frame — the embed page
-                            // normally, the full watch page in browser-view
-                            // mode. Patch 14 loaded a local HTML page
-                            // (loadDataWithBaseURL) with the embed nested
-                            // inside it as an <iframe>; on the phone the
-                            // local page "finished" at once while the
-                            // nested iframe stayed black and empty, and
-                            // the app could not see it failing. Loading
-                            // the page directly removes that failure mode.
+                            // Simple iframe (patch 18): the WebView
+                            // loads a tiny local host page whose only
+                            // content is ONE plain YouTube <iframe>.
+                            // Loading the embed page directly with
+                            // loadUrl (patch 17) showed YouTube
+                            // Error 153 on the phone - the embed page
+                            // must run INSIDE an iframe, never as a
+                            // top-level page. In browser-view mode
+                            // the full watch page loads instead.
                             if (browserView) {
                                 loadUrl(youtubeWatchUrl(videoKey))
                             } else {
-                                loadUrl(youtubeEmbedUrl(videoKey))
+                                loadDataWithBaseURL(
+                                    EMBED_ORIGIN + "/",
+                                    youtubeEmbedHtml(videoKey),
+                                    "text/html",
+                                    "UTF-8",
+                                    null
+                                )
                             }
                         }
                     },
@@ -484,29 +513,54 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
 }
 
 /**
- * Patch 17 — browser view: the WebView loads the YouTube page
- * itself as its main frame, instead of a nested <iframe> inside a
- * local HTML page (patch 14). The nested iframe stayed black and
- * empty on the phone while the local page reported "finished", so
- * the player showed a black box with no spinner and no error.
- * [youtubeEmbedUrl] is the plain embed page (same parameters as
- * the standard Share > Embed snippet: autoplay, rel=0 so related
- * videos only come from the same channel, modestbranding=1,
- * playsinline=1, iv_load_policy=3). [youtubeWatchUrl] is the full
- * YouTube watch page, used when the user taps "Open in browser
- * view" — the video in a full browser view with YouTube's own UI.
- * No JavaScript bridge, no iframe_api, no YT.Player, no enablejsapi.
- * The Data API is NOT used here — it only returns metadata, never a
- * video stream.
+ * Patch 18 — SIMPLE iframe, nothing else. The player is one plain
+ * YouTube <iframe> in a tiny host page, exactly the standard
+ * Share > Embed snippet: autoplay, rel=0 so related videos only
+ * come from the same channel. No IFrame Player API, no
+ * iframe_api, no YT.Player, no JavaScript bridge, no enablejsapi.
+ *
+ * Why the host page and its origin matter (YouTube Error 153,
+ * "Video player configuration error", seen on the phone):
+ * YouTube requires the embedder to identify itself through the
+ * HTTP Referer header. Loading the embed page directly as the
+ * main frame (patch 17, loadUrl) fails that check — the embed
+ * page must run INSIDE an iframe (window !== window.top) — and
+ * a host page with no origin (about:blank) sends no Referer at
+ * all. So the host page is loaded with loadDataWithBaseURL
+ * using [EMBED_ORIGIN] (the app's own package, a real origin)
+ * as its base URL, and the iframe uses
+ * referrerpolicy="strict-origin-when-cross-origin", so the
+ * embed request carries Referer: https://com.newflex.app/.
+ * A host page claiming to BE youtube.com would be Error 152,
+ * so the origin is the app's own, never youtube.com. The
+ * iframe src also carries origin=<that origin>, and its &
+ * separators are escaped as &amp; (an unescaped & is parsed
+ * as an HTML entity and corrupts the URL).
+ * [youtubeWatchUrl] is the full YouTube watch page, used when
+ * the user taps "Open in browser view" — the video in a full
+ * browser view with YouTube's own UI.
  * Note: the "?si=..." token in a copied Share > Embed snippet is a
  * per-video share token for that one video — it is NOT copied here,
  * because it does not belong to any other video.
  */
+private const val EMBED_ORIGIN = "https://com.newflex.app"
+
 private fun safeVideoKey(videoKey: String): String =
     videoKey.trim().replace("[^A-Za-z0-9_-]".toRegex(), "")
 
-private fun youtubeEmbedUrl(videoKey: String): String =
-    "https://www.youtube.com/embed/${safeVideoKey(videoKey)}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3"
+/** Tiny host page whose only content is the simple YouTube iframe. */
+private fun youtubeEmbedHtml(videoKey: String): String {
+    val id = safeVideoKey(videoKey)
+    return "<!DOCTYPE html><html><head>" +
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">" +
+        "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}" +
+        "iframe{width:100%;height:100%;border:0;display:block}</style></head><body>" +
+        "<iframe src=\"https://www.youtube.com/embed/" + id +
+        "?autoplay=1&amp;rel=0&amp;origin=" + EMBED_ORIGIN + "\"" +
+        " allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\"" +
+        " referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>" +
+        "</body></html>"
+}
 
 private fun youtubeWatchUrl(videoKey: String): String =
     "https://www.youtube.com/watch?v=" + "${safeVideoKey(videoKey)}"
