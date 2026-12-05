@@ -3,8 +3,10 @@ package com.newflex.app.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -179,6 +181,39 @@ private class PlayerFullscreenHandle {
  * "Open in browser view" and "Watch on YouTube". The spinner now
  * also waits for the iframe to confirm, so it never vanishes into
  * a black box while the embed is still loading.
+ * Patch 27 — the video PLAYS in Chrome ("Watch on YouTube") but
+ * NOT in this WebView player (reported 2026-12-05 12:48 PM). That
+ * rules out the network, the video ID and the embed itself — the
+ * failure is specific to this WebView, and the difference is
+ * COOKIES. The host page's origin is https://com.newflex.app
+ * (first party); the <iframe> is https://www.youtube.com — a
+ * THIRD party relative to the host page. YouTube's embed player
+ * needs to set and read its own cookies inside that iframe
+ * (consent, session, player state) to finish initialising. But
+ * Android blocks third-party cookies in WebView by default for
+ * apps targeting Lollipop (API 21) or later — CookieManager's
+ * own docs: "Apps targeting LOLLIPOP or later default to
+ * disallowing third party cookies" — and this app targets SDK
+ * 36 and never called setAcceptThirdPartyCookies (no
+ * CookieManager use anywhere in the app). Chrome, by contrast,
+ * accepts third-party cookies by default and the user is already
+ * consented/signed in there, so the same video plays. That is
+ * why every earlier symptom fits: the iframe document itself
+ * arrives (patch 26's onload sentinel fires, the spinner hides,
+ * no error shows) but the player JS never finishes building its
+ * UI, so the box stays pure black with no player chrome at all;
+ * the "Open in browser view" watch page works because there
+ * youtube.com is the MAIN frame, so its cookies are first-party
+ * and allowed. The fix is one standard setting, recommended by
+ * Google's own WebView guide ("enable third-party cookies ...
+ * to be consistent with Chrome's cookie policy"): accept
+ * cookies and third-party cookies on this WebView, before any
+ * content loads. Nothing else changes: same simple iframe, same
+ * origin, same patch 26 load diagnostics. On first load the
+ * user may once see YouTube's own consent screen inside the
+ * player and tap "Accept all" — that is normal YouTube
+ * behaviour, the same as a first visit in any browser, and the
+ * consent cookie then persists for later videos.
  */
 @Composable
 fun InlineYouTubePlayer(
@@ -273,6 +308,27 @@ fun InlineYouTubePlayer(
                     factory = { ctx ->
                         WebView(ctx).apply {
                             webViewRef = this
+                            // Patch 27 — accept cookies, INCLUDING
+                            // third-party cookies, BEFORE any content
+                            // loads. The YouTube embed is a third-party
+                            // iframe (youtube.com inside our
+                            // com.newflex.app host page) and its player
+                            // cannot finish initialising without its
+                            // cookies; Android blocks third-party
+                            // cookies in WebView by default for apps
+                            // targeting API 21+ (this app targets 36),
+                            // while Chrome allows them — which is why
+                            // the same video plays via "Watch on
+                            // YouTube" but stays black in this player.
+                            // First-party cookies default to true;
+                            // set explicitly anyway. Per-WebView policy,
+                            // so it is set here in the factory for
+                            // every player instance, before load.
+                            CookieManager.getInstance().setAcceptCookie(true)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                                CookieManager.getInstance()
+                                    .setAcceptThirdPartyCookies(this, true)
+                            }
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             // A real browser view for video: allow mixed
