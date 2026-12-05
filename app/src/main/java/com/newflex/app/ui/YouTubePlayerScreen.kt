@@ -118,10 +118,10 @@ private class PlayerFullscreenHandle {
  * Diagnostics (patch 26, adapted): the watch page IS the main
  * frame now, so its load state is directly visible — the spinner
  * shows until onPageFinished, a main-frame load error fails
- * visibly, and a 20s watchdog turns a hung page into the same
- * visible error ("Couldn't load this video." + Retry) instead of
- * a silent black box. Subframe errors are NOT counted: the watch
- * page has many subframes (ads, suggestions) and one failing
+ * visibly, and a 60s watchdog (with one automatic reload first —
+ * patch 30b) turns a hung page into the same visible error
+ * ("Couldn't load this video." + Retry) instead of a silent
+ * black box. Subframe errors are NOT counted: the watch page has many subframes (ads, suggestions) and one failing
  * subframe must never blank a playing video. "Watch on YouTube"
  * below the player still opens the same video in real Chrome
  * as a fallback.
@@ -158,6 +158,26 @@ private class PlayerFullscreenHandle {
  * (the page loads its sections progressively), throttled so it
  * never fights the player.
  *
+ * Patch 30b — screenshot evidence (Hunger Games trailer, 3:08 PM):
+ * the page was WIDER than the 16:9 box (title cropped to "he
+ * Hunger Games: Sunris...", mute button half-cut on the left
+ * edge, a dark bar on the left) and the "Couldn't load this
+ * video." error sat OVER a page that had visibly rendered
+ * (header + title). Causes found: (a) the watch page lays out
+ * wider than the box and the WebView shows a shifted slice of
+ * it — fixed by forcing a device-width viewport meta, hiding
+ * horizontal overflow + capping widths in the injected CSS,
+ * and scrolling back to x=0 whenever the page shifts; (b) the
+ * error was the 20s watchdog firing on a slow connection (the
+ * status bar showed 12.4 K/S) while the heavy page was still
+ * loading — and a late finish never cleared the error. Fixed:
+ * 60s watchdog, ONE automatic reload on timeout or main-frame
+ * error, and a late onPageFinished clears the error. A manual
+ * Retry resets the automatic retry too. (c) The mute button is
+ * now hidden entirely (both the big unmute overlay and the
+ * control-bar speaker) — sound is on by default via the JS
+ * unmute, no tap to unmute, no mute button to tap.
+ *
  * Layout follows YouTube's own watch page: the video plays on top
  * (YouTube's own player), and the video's title, channel and
  * views/date show directly below it, from the metadata call.
@@ -186,6 +206,10 @@ fun InlineYouTubePlayer(
     // YouTube's own problem, shown by YouTube inside the page —
     // it must not blank the player or show the app's error.
     var pageFailed by remember { mutableStateOf(false) }
+    // Patch 30b — true once the page got its ONE automatic reload
+    // (watchdog timeout or main-frame error). Reset per video, and
+    // by a manual Retry, so every fresh attempt gets one reload.
+    var autoRetried by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
     // True when the WebView has history to go back to (the user
@@ -201,6 +225,7 @@ fun InlineYouTubePlayer(
     LaunchedEffect(videoKey) {
         pageFinished = false
         pageFailed = false
+        autoRetried = false
         canGoBack = false
         detail = null
         if (videoKey.isBlank()) return@LaunchedEffect
@@ -208,14 +233,27 @@ fun InlineYouTubePlayer(
     }
 
     // Watchdog: if the watch page has neither finished nor failed
-    // within 20s of being (re)loaded, treat it as failed — the
-    // error UI (Retry / Watch on YouTube) appears instead of a
-    // silent black box. The effect restarts whenever any of its
-    // keys change, so a late load cancels the pending timeout.
+    // within 60s of being (re)loaded, reload it ONCE automatically
+    // instead of showing the error — on a slow connection (the
+    // screenshot showed 12.4 K/S) the heavy watch page simply
+    // needs more than the old 20s, and a first load can stall.
+    // Only if the reload also times out does the visible error
+    // ("Couldn't load this video." + Retry) appear. The effect
+    // restarts whenever any of its keys change, so a late load
+    // cancels the pending timeout; and a late onPageFinished
+    // clears pageFailed, so a stale error never sits over a
+    // page that did render (exactly what the screenshot showed).
     LaunchedEffect(pageFinished, pageFailed, reloadNonce) {
         if (!pageFinished && !pageFailed) {
-            delay(20_000)
-            if (!pageFinished && !pageFailed) pageFailed = true
+            delay(60_000)
+            if (!pageFinished && !pageFailed) {
+                if (!autoRetried) {
+                    autoRetried = true
+                    reloadNonce++
+                } else {
+                    pageFailed = true
+                }
+            }
         }
     }
 
@@ -332,6 +370,14 @@ fun InlineYouTubePlayer(
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     pageFinished = true
+                                    // Patch 30b — a late finish clears a
+                                    // watchdog error: if the page took
+                                    // > 60s on a slow connection, the
+                                    // error may already be showing over
+                                    // a page that has now rendered (the
+                                    // screenshot). The page is here now,
+                                    // so the error goes away.
+                                    pageFailed = false
                                     canGoBack = view?.canGoBack() == true
                                     // Patch 30 — the watch page is loaded;
                                     // now strip its chrome, hide its promo
@@ -371,7 +417,18 @@ fun InlineYouTubePlayer(
                                     // not kill a video that is already
                                     // playing.
                                     if (request?.isForMainFrame == true && !pageFinished) {
-                                        pageFailed = true
+                                        // Patch 30b — one automatic reload
+                                        // on a main-frame error (a stalled
+                                        // first load on a slow connection),
+                                        // instead of failing straight away.
+                                        // Only the second failure shows
+                                        // the error UI.
+                                        if (!autoRetried) {
+                                            autoRetried = true
+                                            reloadNonce++
+                                        } else {
+                                            pageFailed = true
+                                        }
                                     }
                                 }
 
@@ -497,6 +554,7 @@ fun InlineYouTubePlayer(
                         onClick = {
                             pageFailed = false
                             pageFinished = false
+                            autoRetried = false
                             reloadNonce++
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
@@ -686,25 +744,39 @@ private const val PLAYER_ONLY_CLEANUP_JS = """
 (function() {
   if (window.__nfCleanupInstalled) { if (window.__nfClean) window.__nfClean(); return; }
   window.__nfCleanupInstalled = true;
-  var css = 'html,body{background:#000 !important;margin:0 !important;padding:0 !important;}' +
-    'ytd-masthead,#masthead-container,#header,ytm-mobile-topbar,ytd-topbar,' +
+  var css = 'html,body{background:#000 !important;margin:0 !important;padding:0 !important;width:100% !important;max-width:100% !important;overflow-x:hidden !important;}' +
+    'ytd-masthead,#masthead-container,#header,ytm-mobile-topbar,ytm-header,ytd-topbar,' +
+    '#masthead,.ytm-app-install-banner,#app-install-banner,' +
     '#guide,ytd-mini-guide-renderer,#guide-content,ytd-guide-renderer,' +
     '#below,#secondary,#comments,ytd-comments,' +
     'ytd-watch-next-secondary-results-renderer,#related,' +
     'ytd-watch-metadata,#info,#meta{display:none !important;}' +
+    'ytd-watch-flexy,#primary,#primary-inner{width:100% !important;max-width:100% !important;}' +
     '.ytp-endscreen-content,.ytp-pause-overlay,.ytp-ce-element,' +
     '.ytp-ce-covering-overlay,.ytp-ce-video{display:none !important;}' +
-    '#player,#player-container,ytd-player{margin:0 !important;}';
+    '.ytp-unmute,.ytp-mute-button{display:none !important;}' +
+    '#player,#player-container,ytd-player{margin:0 !important;width:100% !important;}';
   var st = document.createElement('style');
   st.id = 'nf-player-only';
   st.textContent = css;
   (document.head || document.documentElement).appendChild(st);
+  try {
+    var vp = document.querySelector('meta[name="viewport"]');
+    if (vp) { vp.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no'); }
+    else {
+      var m = document.createElement('meta');
+      m.setAttribute('name', 'viewport');
+      m.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+      (document.head || document.documentElement).appendChild(m);
+    }
+  } catch (e3) {}
   var lastRun = 0;
   var lastBannerRun = 0;
   window.__nfClean = function() {
     var now = Date.now();
     if (now - lastRun < 400) return;
     lastRun = now;
+    try { if (window.scrollX !== 0) window.scrollTo(0, 0); } catch (e5) {}
     try {
       var un = document.querySelector('.ytp-unmute');
       if (un) un.click();
@@ -725,7 +797,7 @@ private const val PLAYER_ONLY_CLEANUP_JS = """
     if (now - lastBannerRun < 2000) return;
     lastBannerRun = now;
     try {
-      var rx = /try (it free|youtube premium|premium free|the full video)|open in (the )?youtube app|get the (youtube )?app|tap to unmute|watch in the (youtube )?app/i;
+      var rx = /try (it free|youtube premium|premium free|the full video)|open in (the )?youtube app|open app|get the (youtube )?app|tap to unmute|watch in the (youtube )?app/i;
       var els = document.querySelectorAll('body *');
       for (var i = 0; i < els.length; i++) {
         var el = els[i];

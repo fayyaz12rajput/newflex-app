@@ -367,6 +367,14 @@ fun AccountScreen(
         }
         Spacer(modifier = Modifier.height(12.dp))
 
+        // Ad 1 of 2 in the page body (patch 30b): My Account had
+        // no banner ad at all — every screen the user opens now
+        // shows one. Placed here, under the header, so it shows
+        // in both the My Account view and the Settings view.
+        // Banner ads live inside the body, scrolling with the
+        // content — never in the header or footer.
+        BannerAd(modifier = Modifier.padding(vertical = 8.dp))
+
         if (showSettings) {
             SettingsContent(
                 settingsExpanded = settingsExpanded,
@@ -693,6 +701,10 @@ fun AccountScreen(
             color = NewFlexMuted,
             fontSize = 12.sp
         )
+        // Ad 2 of 2 in the page body (patch 30b): bottom of the
+        // scrollable body — never in the header or footer.
+        Spacer(modifier = Modifier.height(16.dp))
+        BannerAd(modifier = Modifier.padding(vertical = 8.dp))
         Spacer(modifier = Modifier.height(16.dp))
     }
 }
