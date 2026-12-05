@@ -37,10 +37,10 @@ import com.newflex.app.ui.theme.NewFlexWhite
 
 /**
  * Opens any link inside the app — nothing leaves New Flex.
- * YouTube videos do NOT load here: they play inline, in place, in the
- * app's own embedded IFrame player (ui/YouTubePlayerScreen.kt). Any
- * other link (e.g. a social profile or a website page) loads in this
- * in-app WebView.
+ * YouTube videos do NOT load here: they open in YouTube's own player
+ * inside the app (Chrome Custom Tab, patch 32). Only other links
+ * (e.g. a social profile or a website page) load in this in-app
+ * WebView.
  * Full-screen video is supported; back first exits full-screen,
  * then goes back in page history, then leaves the screen.
  *
@@ -118,7 +118,7 @@ fun InAppBrowserScreen(
                 WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    // Lets embedded videos autoplay after the rewarded ad.
+                    // Lets embedded videos autoplay.
                     settings.mediaPlaybackRequiresUserGesture = false
                     webViewClient = WebViewClient()
                     webChromeClient = object : WebChromeClient() {
