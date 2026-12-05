@@ -46,6 +46,7 @@ fun HomeScreen(
     onPersonClick: (Int) -> Unit
 ) {
     val loading by viewModel.homeLoading.collectAsState()
+    val homeCoreReady by viewModel.homeCoreReady.collectAsState()
     val trendingMovies by viewModel.trendingMovies.collectAsState()
     val nowPlaying by viewModel.nowPlaying.collectAsState()
     val upcoming by viewModel.upcoming.collectAsState()
@@ -62,6 +63,27 @@ fun HomeScreen(
     val activity = LocalContext.current as? Activity
     var trailerPlayingKey by remember { mutableStateOf<String?>(null) }
     var musicPlayingKey by remember { mutableStateOf<String?>(null) }
+
+    // Home only paints once the whole core set (trending movies, TV,
+    // trailers, new music) is ready — before that it is just the
+    // loading spinner. Without this gate the fast YouTube music list
+    // painted on its own while the TMDB lists were still loading, so
+    // opening the app showed a random music video instead of the
+    // home page (patch 25).
+    if (!homeCoreReady) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            CircularProgressIndicator(color = NewFlexCyan)
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(text = "Loading new releases…", color = NewFlexMuted)
+        }
+        return
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         // No big headline here: the page starts directly with the first

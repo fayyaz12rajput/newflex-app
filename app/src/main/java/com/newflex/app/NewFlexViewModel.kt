@@ -17,6 +17,7 @@ import com.newflex.app.data.YouTubeApi.FullMovieResult
 import com.newflex.app.data.toReleaseItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +44,18 @@ data class PersonState(
     val tvCredits: List<ReleaseItem> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null
+)
+
+/** The core home sections — fetched together and published together,
+ *  so Home paints once, complete, with its mix of trending movies,
+ *  TV, trailers and new music (patch 25). */
+private data class CoreHome(
+    val movies: List<ReleaseItem>,
+    val playing: List<ReleaseItem>,
+    val coming: List<ReleaseItem>,
+    val tv: List<ReleaseItem>,
+    val albums: List<ReleaseItem>,
+    val trailers: List<TrailerItem>
 )
 
 /** Genre rows (name to TMDB genre id). */
@@ -97,6 +110,19 @@ class NewFlexViewModel : ViewModel() {
     val trailers: StateFlow<List<TrailerItem>> = _trailers.asStateFlow()
     private val _homeError = MutableStateFlow<String?>(null)
     val homeError: StateFlow<String?> = _homeError.asStateFlow()
+
+    /** True once the core home sections have been published together
+     *  (see loadHome) — Home only paints after this, so the first
+     *  thing on screen is never a lone music row. */
+    private val _homeCoreReady = MutableStateFlow(false)
+    val homeCoreReady: StateFlow<Boolean> = _homeCoreReady.asStateFlow()
+
+    /** Home loads once per app session — the ViewModel is
+     *  activity-scoped, so reopening Home is instant from the
+     *  StateFlows instead of refetching every list. Set only after
+     *  the core sections publish, so a failed first attempt can
+     *  still be retried. */
+    private var homeLoaded = false
 
     /** 200+ movies on Home: popular (5 pages) + top rated (3 pages) +
      *  trending / now playing / upcoming, deduplicated by movie id. */
@@ -222,86 +248,106 @@ class NewFlexViewModel : ViewModel() {
     }
 
     fun loadHome() {
+        if (homeLoaded) return
         viewModelScope.launch {
             _homeLoading.value = true
             _homeError.value = null
-            // Two phases: the fast lists are awaited and published
-            // first, so the home paints at once, instead of sitting
-            // half-empty (e.g. only New Music, which loads fast from
-            // YouTube) while the slow sequential extra/genre fetches
-            // run — on a slow connection that is minutes of blank
-            // space below the sections that did load. The slow tasks
-            // keep running — they were already started — and are
-            // awaited in phase 2. StateFlow assignment is thread-safe,
-            // so publishing from here is fine; only the musicCache
-            // (a plain map) is touched back on the main thread below.
-            val albums = withContext(Dispatchers.IO) {
-                coroutineScope {
-                    val moviesDef = async { TmdbApi.trendingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
-                    val playingDef = async { TmdbApi.nowPlayingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
-                    val comingDef = async { TmdbApi.upcomingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
-                    val tvDef = async { TmdbApi.trendingTv().map { it.toReleaseItem(ReleaseKind.TV) } }
-                    val albumsDef = async { YouTubeApi.newReleaseMusic() }
-                    val trailersDef = async { TmdbApi.latestTrailers() }
-                    // Extra pages for the 200+ "All Movies" grid, fetched
-                    // sequentially inside one task to stay under TMDB limits.
-                    val extraDef = async {
-                        val list = ArrayList<ReleaseItem>()
-                        for (page in 1..5) {
-                            list += TmdbApi.popularMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) }
+            try {
+                // Every section fetches CONCURRENTLY — no section waits
+                // for another — and the core sections are published in
+                // ONE batch, so Home paints once, complete, with its
+                // mix of trending movies, TV, trailers and new music.
+                // Before this, the fast YouTube music list was
+                // published on its own (from loadMusic, disk-cached)
+                // while the TMDB lists were still travelling, so the
+                // first thing on Home was a random music video; and
+                // the "All Movies" extra pages and genre rows were
+                // fetched one call after another, so rows appeared
+                // one by one for minutes on a slow connection.
+                val core = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val moviesRawDef = async { TmdbApi.trendingMovies() }
+                        val playingDef = async { TmdbApi.nowPlayingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
+                        val comingDef = async { TmdbApi.upcomingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
+                        val tvRawDef = async { TmdbApi.trendingTv() }
+                        val albumsDef = async { YouTubeApi.newReleaseMusic() }
+                        // Trailers reuse the trending lists fetched
+                        // above — no second trending fetch — and the
+                        // per-title /videos calls run in parallel.
+                        val trailersDef = async {
+                            TmdbApi.latestTrailers(moviesRawDef.await(), tvRawDef.await())
                         }
-                        for (page in 1..3) {
-                            list += TmdbApi.topRatedMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) }
-                        }
-                        list
+                        val movies = moviesRawDef.await().map { it.toReleaseItem(ReleaseKind.MOVIE) }
+                        val playing = playingDef.await()
+                        val coming = comingDef.await()
+                        val tv = tvRawDef.await().map { it.toReleaseItem(ReleaseKind.TV) }
+                        val albums = albumsDef.await()
+                        val trailers = trailersDef.await()
+                        CoreHome(movies, playing, coming, tv, albums, trailers)
                     }
-                    // Genre rows, fetched sequentially inside one task.
-                    val genresDef = async {
-                        val rows = ArrayList<Pair<String, List<ReleaseItem>>>()
-                        for ((name, genreId) in HOME_GENRES) {
-                            val items = TmdbApi.discoverMovies(genreId)
-                                .map { it.toReleaseItem(ReleaseKind.MOVIE) }
-                            if (items.isNotEmpty()) rows += name to items
-                        }
-                        rows
-                    }
-                    val peopleDef = async { TmdbApi.popularPeople().take(10) }
-                    // Phase 1 — fast lists: publish these now.
-                    val first = moviesDef.await()
-                    val second = playingDef.await()
-                    val third = comingDef.await()
-                    val fourth = tvDef.await()
-                    val fifth = albumsDef.await()
-                    val sixth = trailersDef.await()
-                    _trendingMovies.value = first
-                    _nowPlaying.value = second
-                    _upcoming.value = third
-                    _trendingTv.value = fourth
-                    _newAlbums.value = fifth
-                    _trailers.value = sixth
-                    // The All Movies grid can already show the fast
-                    // lists (trending + now playing + upcoming); the
-                    // extra pages are added in phase 2.
-                    _allMovies.value = (first + second + third).distinctBy { it.id }
-                    if (!tmdbConfigured && first.isEmpty() && second.isEmpty()) {
-                        _homeError.value = "TMDB_API_KEY_MISSING"
-                    }
-                    // Phase 2 — slow lists: extra pages (8 sequential
-                    // calls), genre rows (8 sequential calls), people.
-                    val seventh = extraDef.await()
-                    val eighth = genresDef.await()
-                    val ninth = peopleDef.await()
-                    // 100 popular + 60 top rated + 20 trending + 20 now playing +
-                    // 20 upcoming = 220 max, deduplicated by movie id (200+ in practice).
-                    _allMovies.value = (seventh + first + second + third)
-                        .distinctBy { it.id }
-                    _homeGenres.value = eighth
-                    _topPeople.value = ninth
-                    fifth
                 }
+                // One atomic publish: every core section appears
+                // together — Trending Movies, Now Playing, Coming
+                // Soon, Trending TV, Latest Trailers, New Music and
+                // the first All Movies rows.
+                _trendingMovies.value = core.movies
+                _nowPlaying.value = core.playing
+                _upcoming.value = core.coming
+                _trendingTv.value = core.tv
+                _newAlbums.value = core.albums
+                _trailers.value = core.trailers
+                _allMovies.value = (core.movies + core.playing + core.coming).distinctBy { it.id }
+                if (!tmdbConfigured && core.movies.isEmpty() && core.playing.isEmpty()) {
+                    _homeError.value = "TMDB_API_KEY_MISSING"
+                }
+                homeLoaded = true
+                _homeCoreReady.value = true
+                core.albums.forEach { musicCache[it.id] = it }
+                // Secondary sections — also fetched in parallel now
+                // (was 8 extra-page calls, then 8 genre calls, one
+                // after another) and published in a second atomic
+                // batch, so they arrive together, soon after the
+                // core paint, instead of row by row.
+                val secondary = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val extraDef = async {
+                            coroutineScope {
+                                val popular = (1..5).map { page ->
+                                    async { TmdbApi.popularMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) } }
+                                }
+                                val topRated = (1..3).map { page ->
+                                    async { TmdbApi.topRatedMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) } }
+                                }
+                                (popular + topRated).awaitAll().flatten()
+                            }
+                        }
+                        val genresDef = async {
+                            coroutineScope {
+                                HOME_GENRES.map { (name, genreId) ->
+                                    async {
+                                        name to TmdbApi.discoverMovies(genreId)
+                                            .map { it.toReleaseItem(ReleaseKind.MOVIE) }
+                                    }
+                                }.awaitAll().filter { it.second.isNotEmpty() }
+                            }
+                        }
+                        val peopleDef = async { TmdbApi.popularPeople().take(10) }
+                        Triple(extraDef.await(), genresDef.await(), peopleDef.await())
+                    }
+                }
+                // 100 popular + 60 top rated + 20 trending + 20 now playing +
+                // 20 upcoming = 220 max, deduplicated by movie id (200+ in practice).
+                _allMovies.value = (secondary.first + core.movies + core.playing + core.coming)
+                    .distinctBy { it.id }
+                _homeGenres.value = secondary.second
+                _topPeople.value = secondary.third
+            } catch (_: Exception) {
+                // Never leave Home spinning forever on a failed load —
+                // show whatever (possibly empty) home there is.
+                _homeCoreReady.value = true
+            } finally {
+                _homeLoading.value = false
             }
-            albums.forEach { musicCache[it.id] = it }
-            _homeLoading.value = false
             loadTodayReleases()
         }
     }
