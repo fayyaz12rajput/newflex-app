@@ -21,8 +21,8 @@ android {
         applicationId = "com.newflex.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.3"
+        versionCode = 4
+        versionName = "1.4"
 
         // Free TMDB API key (v3). Get one at themoviedb.org > Settings > API.
         // The key is passed at build time as a Gradle property (-PTMDB_API_KEY=...)
