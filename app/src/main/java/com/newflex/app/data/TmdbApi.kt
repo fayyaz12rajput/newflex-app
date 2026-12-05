@@ -1,6 +1,10 @@
 package com.newflex.app.data
 
 import com.newflex.app.BuildConfig
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -236,22 +240,31 @@ object TmdbApi {
         }
     }
 
-    /** Latest trailers: official YouTube trailers of trending movies & TV. */
-    fun latestTrailers(): List<TrailerItem> {
-        val out = ArrayList<TrailerItem>()
-        val seen = HashSet<Int>()
-        val candidates = (trendingMovies().take(8) + trendingTv().take(6))
-        for (t in candidates) {
-            if (!seen.add(t.id)) continue
-            val videos = if ((t.mediaType ?: "").lowercase() == "tv" || t.name != null && t.title == null) {
-                tvVideos(t.id)
-            } else {
-                movieVideos(t.id)
-            }
-            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
-                ?: videos.firstOrNull { it.site == "YouTube" }
-                ?: continue
-            out.add(
+    /**
+     * Latest trailers: official YouTube trailers of trending movies & TV.
+     * The trending lists are passed in (already fetched by the caller)
+     * so they are not fetched a second time, and the per-title
+     * /videos calls run in parallel. The old version fetched trending
+     * again and then looped the titles one after another — up to 14
+     * network calls in a row — which made this the slowest call on
+     * Home and gated the whole first paint (patch 25).
+     */
+    suspend fun latestTrailers(
+        trendingMovies: List<TmdbTitle>,
+        trendingTv: List<TmdbTitle>
+    ): List<TrailerItem> = coroutineScope {
+        val candidates = (trendingMovies.take(8) + trendingTv.take(6))
+            .distinctBy { it.id }
+        val deferred = candidates.map { t ->
+            async(Dispatchers.IO) {
+                val videos = if ((t.mediaType ?: "").lowercase() == "tv" || t.name != null && t.title == null) {
+                    tvVideos(t.id)
+                } else {
+                    movieVideos(t.id)
+                }
+                val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
+                    ?: videos.firstOrNull { it.site == "YouTube" }
+                    ?: return@async null
                 TrailerItem(
                     id = "${t.id}-${trailer.key}",
                     title = "${t.displayTitle} — ${trailer.name}",
@@ -259,10 +272,9 @@ object TmdbApi {
                     posterUrl = t.backdropUrl() ?: t.posterUrl(),
                     releaseDate = t.displayDate
                 )
-            )
-            if (out.size >= 12) break
+            }
         }
-        return out
+        deferred.awaitAll().filterNotNull().take(12)
     }
 }
 
