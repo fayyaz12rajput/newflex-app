@@ -139,6 +139,16 @@ dependencies {
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-analytics-ktx")
 
+    // Firebase backend (patch 26 — full switch from Supabase):
+    // Auth for accounts, Firestore for profiles/full-movie cache/
+    // reviews/messages, Storage for avatars. Same BOM version.
+    implementation("com.google.firebase:firebase-auth-ktx")
+    implementation("com.google.firebase:firebase-firestore-ktx")
+    implementation("com.google.firebase:firebase-storage-ktx")
+    // Tasks.await() for the blocking Auth/Firestore/Storage calls
+    // (all backend calls run on Dispatchers.IO).
+    implementation("com.google.android.gms:play-services-tasks:18.1.0")
+
     // Chrome Custom Tabs — website and social links open in real Chrome
     // inside the app. YouTube videos NEVER use this: they play in the
     // app's own embedded player (ui/YouTubePlayerScreen.kt).

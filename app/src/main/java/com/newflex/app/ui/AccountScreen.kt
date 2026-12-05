@@ -68,11 +68,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.newflex.app.data.FlexAuth
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.PublicProfile
 import com.newflex.app.data.ReleaseNotifications
-import com.newflex.app.data.SupabaseAuth
 import com.newflex.app.data.shortUserId
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -102,7 +102,6 @@ private const val SITE_PRIVACY_URL = "https://fayyaz12rajput.github.io/privacy-p
 @Composable
 fun AccountScreen(
     user: FlexUser,
-    accessToken: String,
     onBack: () -> Unit,
     onLogout: () -> Unit,
     onProfileUpdated: (FlexUser) -> Unit,
@@ -139,7 +138,7 @@ fun AccountScreen(
     val scope = rememberCoroutineScope()
 
     // Pick a photo from the gallery; it shows immediately and uploads
-    // to Supabase Storage in the background.
+    // to Firebase Storage in the background.
     val avatarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri ->
@@ -160,12 +159,11 @@ fun AccountScreen(
                 return@launch
             }
             val url = withContext(Dispatchers.IO) {
-                SupabaseAuth.uploadAvatar(accessToken, user.id, user.email, bytes)
+                FlexAuth.uploadAvatar(user.id, user.email, bytes)
             }
             uploadingAvatar = false
             if (url == null) {
-                error = "Photo upload failed. The 'avatars' storage bucket may " +
-                    "not be set up yet — please try again later."
+                error = "Photo upload failed. Please check your connection and try again."
             } else {
                 avatarUrl = url
                 info = "Photo uploaded. Tap Save Profile to keep it."
@@ -229,8 +227,8 @@ fun AccountScreen(
         busy = true
         scope.launch {
             val saveError = withContext(Dispatchers.IO) {
-                SupabaseAuth.updateProfile(
-                    accessToken, name, country,
+                FlexAuth.updateProfile(
+                    user.id, name, country,
                     avatarUrl = avatarUrl,
                     youtubeUrl = youtube,
                     facebookUrl = facebook,
@@ -262,7 +260,6 @@ fun AccountScreen(
                 scope.launch {
                     withContext(Dispatchers.IO) {
                         ProfilesApi.upsertPublicProfile(
-                            accessToken,
                             PublicProfile(
                                 userId = user.id,
                                 name = name.trim(),
@@ -297,7 +294,7 @@ fun AccountScreen(
         busy = true
         scope.launch {
             val changeError = withContext(Dispatchers.IO) {
-                SupabaseAuth.changePassword(accessToken, newPassword)
+                FlexAuth.changePassword(newPassword)
             }
             busy = false
             if (changeError != null) {
@@ -316,7 +313,7 @@ fun AccountScreen(
         deleting = true
         scope.launch {
             val deleteError = withContext(Dispatchers.IO) {
-                SupabaseAuth.deleteAccount(accessToken)
+                FlexAuth.deleteAccount()
             }
             deleting = false
             showDeleteDialog = false

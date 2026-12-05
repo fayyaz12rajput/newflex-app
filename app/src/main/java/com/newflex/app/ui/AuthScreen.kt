@@ -42,8 +42,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.data.AuthResult
+import com.newflex.app.data.FlexAuth
 import com.newflex.app.data.FlexUser
-import com.newflex.app.data.SupabaseAuth
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
@@ -61,7 +61,7 @@ private fun isValidEmail(email: String): Boolean =
     email.isNotBlank() && Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()
 
 /**
- * Login / Sign Up / Forgot Password for New Flex (Supabase Auth).
+ * Login / Sign Up / Forgot Password for New Flex (Firebase Auth).
  * Login is the first/default screen; Sign Up is a secondary link
  * ("Don't have an account? Sign up") for users without an account.
  * Sign Up: email, password, confirm password, country, and a simple in-app
@@ -71,7 +71,7 @@ private fun isValidEmail(email: String): Boolean =
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuthScreen(
-    onAuthSuccess: (FlexUser, String, String) -> Unit,
+    onAuthSuccess: (FlexUser) -> Unit,
     onContinueAsGuest: () -> Unit
 ) {
     var mode by remember { mutableStateOf(AuthMode.LOGIN) }
@@ -120,10 +120,10 @@ fun AuthScreen(
         }
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { SupabaseAuth.signIn(email, password) }
+            val result = withContext(Dispatchers.IO) { FlexAuth.signIn(email, password) }
             busy = false
             when (result) {
-                is AuthResult.Success -> onAuthSuccess(result.user, result.accessToken, result.refreshToken)
+                is AuthResult.Success -> onAuthSuccess(result.user)
                 is AuthResult.Error -> error = result.message
             }
         }
@@ -160,10 +160,10 @@ fun AuthScreen(
         }
         busy = true
         scope.launch {
-            val result = withContext(Dispatchers.IO) { SupabaseAuth.signUp(email, password, country, name) }
+            val result = withContext(Dispatchers.IO) { FlexAuth.signUp(email, password, country, name) }
             busy = false
             when (result) {
-                is AuthResult.Success -> onAuthSuccess(result.user, result.accessToken, result.refreshToken)
+                is AuthResult.Success -> onAuthSuccess(result.user)
                 is AuthResult.Error -> error = result.message
             }
         }
@@ -178,7 +178,7 @@ fun AuthScreen(
         }
         busy = true
         scope.launch {
-            val resetError = withContext(Dispatchers.IO) { SupabaseAuth.sendPasswordReset(email) }
+            val resetError = withContext(Dispatchers.IO) { FlexAuth.sendPasswordReset(email) }
             busy = false
             if (resetError != null) {
                 error = resetError

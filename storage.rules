@@ -1,0 +1,18 @@
+rules_version = '2';
+
+// New Flex — Firebase Storage security rules (project new-flex-98d76).
+// Avatars live under avatars/<uid>/avatar-<epoch>.jpg — the same
+// layout as the old Supabase "avatars" bucket, which was public-read.
+// Anyone can read (profile photos are public); only the signed-in
+// owner can upload into their own folder.
+// Deploy with: firebase deploy --only storage
+// (or paste into Firebase console > Storage > Rules).
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /avatars/{userId}/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.auth.uid == userId;
+    }
+  }
+}

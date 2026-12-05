@@ -69,14 +69,13 @@ import kotlinx.coroutines.withContext
 @Composable
 fun PublicProfileScreen(
     userId: String,
-    accessToken: String?,
+    loggedIn: Boolean,
     meId: String?,
     onBack: () -> Unit,
     onOpenLink: (String) -> Unit,
     onLoginClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val loggedIn = accessToken != null
     val isOwn = meId != null && meId == userId
     var profile by remember { mutableStateOf<PublicProfile?>(null) }
     var profileMissing by remember { mutableStateOf(false) }
@@ -85,7 +84,7 @@ fun PublicProfileScreen(
 
     LaunchedEffect(userId) {
         val prof = withContext(Dispatchers.IO) {
-            ProfilesApi.getPublicProfile(accessToken ?: "", userId)
+            ProfilesApi.getPublicProfile(userId)
         }
         profile = prof
         profileMissing = prof == null
