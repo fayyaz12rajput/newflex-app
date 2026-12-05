@@ -126,6 +126,38 @@ private class PlayerFullscreenHandle {
  * below the player still opens the same video in real Chrome
  * as a fallback.
  *
+ * Patch 30 — the watch page plays (first picture on the phone!),
+ * but three presentation problems remained, all fixed here in
+ * this file only, with plain CSS/JS injection into the loaded
+ * watch page (no iframe, no YT.Player / JS API, no new keys):
+ * (1) Banners/text over the video — the watch page shows promo
+ * banners ("Try YouTube Premium" / "Try it free" / "Open in the
+ * YouTube app") and, while the video autoplays muted, the
+ * "Tap to unmute" overlay; the injected script hides every
+ * banner whose text matches those promos, and the unmute fix
+ * below removes the unmute overlay itself. (2) Autoplay starts
+ * MUTED — mediaPlaybackRequiresUserGesture = false was already
+ * set (patch 29) and autoplay=1 is in the URL, yet YouTube's
+ * own mobile player still starts an autoplaying video muted
+ * when the page load has no fresh user gesture (the tap that
+ * opened the player is stale by the time the page loads, and
+ * the rewarded-ad dismiss sits between the tap and the load).
+ * The injected script therefore unmutes the video itself after
+ * load — it clicks the player's own unmute control when present
+ * and sets the <video> element muted=false, volume=1, playing —
+ * so the video now starts WITH sound, no tap needed. It only
+ * ever starts a video that never began (currentTime < 1s); a
+ * video the user paused stays paused. (3) Full YouTube page
+ * chrome on top — the watch page's header (with the YouTube
+ * logo), related videos, comments and below-player sections are
+ * all hidden by the injected CSS, so the 16:9 box shows ONLY
+ * the video player (with its own controls: play button,
+ * progress bar, fullscreen). The injection runs on
+ * onPageFinished and again on every in-page navigation, and a
+ * MutationObserver re-applies it as YouTube builds the page
+ * (the page loads its sections progressively), throttled so it
+ * never fights the player.
+ *
  * Layout follows YouTube's own watch page: the video plays on top
  * (YouTube's own player), and the video's title, channel and
  * views/date show directly below it, from the metadata call.
@@ -286,11 +318,28 @@ fun InlineYouTubePlayer(
                             // Lets the watch page autoplay on load (the
                             // tap that opened the player is the user
                             // gesture, so it plays with sound).
+                            // Patch 30 — this setting was already here
+                            // (patch 29) and it is necessary but NOT
+                            // enough: YouTube's own mobile player still
+                            // starts an autoplaying video MUTED when the
+                            // page load carries no fresh user gesture
+                            // (the rewarded-ad dismiss sits between the
+                            // tap and the load). The sound fix is the
+                            // JS unmute in PLAYER_ONLY_CLEANUP_JS, run
+                            // from onPageFinished above — this setting
+                            // stays so the unmuted play() is allowed.
                             settings.mediaPlaybackRequiresUserGesture = false
                             webViewClient = object : WebViewClient() {
                                 override fun onPageFinished(view: WebView?, url: String?) {
                                     pageFinished = true
                                     canGoBack = view?.canGoBack() == true
+                                    // Patch 30 — the watch page is loaded;
+                                    // now strip its chrome, hide its promo
+                                    // banners and unmute the video (see
+                                    // PLAYER_ONLY_CLEANUP_JS). The script
+                                    // installs itself once and keeps
+                                    // re-applying as YouTube builds the page.
+                                    view?.evaluateJavascript(PLAYER_ONLY_CLEANUP_JS, null)
                                 }
 
                                 override fun doUpdateVisitedHistory(
@@ -299,6 +348,13 @@ fun InlineYouTubePlayer(
                                     isReload: Boolean
                                 ) {
                                     canGoBack = view?.canGoBack() == true
+                                    // Patch 30 — a related video / channel tap
+                                    // navigates inside the player without a
+                                    // full page load, so onPageFinished does
+                                    // not fire again; re-apply the cleanup
+                                    // (the script is a no-op reinstall and
+                                    // just cleans + unmutes the new video).
+                                    view?.evaluateJavascript(PLAYER_ONLY_CLEANUP_JS, null)
                                 }
 
                                 override fun onReceivedError(
@@ -590,6 +646,109 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
 
 private fun safeVideoKey(videoKey: String): String =
     videoKey.trim().replace("[^A-Za-z0-9_-]".toRegex(), "")
+
+/**
+ * Patch 30 — CSS/JS injected into the loaded YouTube watch page
+ * (plain DOM/CSS manipulation of the page, NOT the YouTube IFrame
+ * JS API: no YT.Player, no iframe_api, no enablejsapi anywhere).
+ * Runs from onPageFinished and on every in-page navigation, and
+ * keeps re-applying itself via a MutationObserver + interval while
+ * the page builds (YouTube loads its sections progressively, and a
+ * related-video tap navigates without a full page load).
+ *
+ * What it does, in three parts — one per complaint:
+ * (1) Hides the page chrome: the <style> hides the watch page's
+ * header (with the YouTube logo), the app-install / "Open in the
+ * YouTube app" banner area, related videos, comments and every
+ * below-player section, plus the player's own endscreen /
+ * pause-overlay suggestions — so the 16:9 box shows ONLY the
+ * video player with its own controls. Nothing inside #player /
+ * #movie_player is touched. The text scan also hides any promo
+ * banner by its words ("Try YouTube Premium", "Try it free",
+ * "Open in the YouTube app", "Get the YouTube app", "Tap to
+ * unmute", "Try the full video") no matter which element
+ * YouTube wraps it in — it hides the outermost wrapper whose
+ * text is exactly that promo text, never a larger section.
+ * (2) Unmutes the video: mediaPlaybackRequiresUserGesture =
+ * false (patch 29) only permits sound; YouTube's own mobile
+ * player still starts an autoplaying video MUTED when the page
+ * load carries no fresh user gesture. So the script clicks the
+ * player's own unmute control when it is shown and sets the
+ * <video> element muted=false, volume=1 — the video now starts
+ * WITH sound, no tap. A video that never began (paused at
+ * < 1s) is started once per video; a video the user paused
+ * later is never force-resumed.
+ * (3) Guards: the unmute runs at most every 400ms and the
+ * banner text scan every 2s, so the observer never fights the
+ * player; the style element is installed once per page.
+ */
+private const val PLAYER_ONLY_CLEANUP_JS = """
+(function() {
+  if (window.__nfCleanupInstalled) { if (window.__nfClean) window.__nfClean(); return; }
+  window.__nfCleanupInstalled = true;
+  var css = 'html,body{background:#000 !important;margin:0 !important;padding:0 !important;}' +
+    'ytd-masthead,#masthead-container,#header,ytm-mobile-topbar,ytd-topbar,' +
+    '#guide,ytd-mini-guide-renderer,#guide-content,ytd-guide-renderer,' +
+    '#below,#secondary,#comments,ytd-comments,' +
+    'ytd-watch-next-secondary-results-renderer,#related,' +
+    'ytd-watch-metadata,#info,#meta{display:none !important;}' +
+    '.ytp-endscreen-content,.ytp-pause-overlay,.ytp-ce-element,' +
+    '.ytp-ce-covering-overlay,.ytp-ce-video{display:none !important;}' +
+    '#player,#player-container,ytd-player{margin:0 !important;}';
+  var st = document.createElement('style');
+  st.id = 'nf-player-only';
+  st.textContent = css;
+  (document.head || document.documentElement).appendChild(st);
+  var lastRun = 0;
+  var lastBannerRun = 0;
+  window.__nfClean = function() {
+    var now = Date.now();
+    if (now - lastRun < 400) return;
+    lastRun = now;
+    try {
+      var un = document.querySelector('.ytp-unmute');
+      if (un) un.click();
+      var v = document.querySelector('video');
+      if (v) {
+        if (v.muted) { v.muted = false; v.volume = 1; }
+        if (v.currentSrc !== window.__nfVideoSrc) {
+          window.__nfVideoSrc = v.currentSrc;
+          window.__nfStarted = false;
+        }
+        if (v.paused && v.currentTime < 1 && !window.__nfStarted) {
+          window.__nfStarted = true;
+          var p = v.play();
+          if (p && p.catch) p.catch(function() {});
+        }
+      }
+    } catch (e) {}
+    if (now - lastBannerRun < 2000) return;
+    lastBannerRun = now;
+    try {
+      var rx = /try (it free|youtube premium|premium free|the full video)|open in (the )?youtube app|get the (youtube )?app|tap to unmute|watch in the (youtube )?app/i;
+      var els = document.querySelectorAll('body *');
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el.childElementCount === 0 && el.textContent && rx.test(el.textContent)) {
+          var n = el;
+          var depth = 0;
+          while (depth < 6 && n.parentElement && n.parentElement !== document.body &&
+                 n.parentElement.textContent && n.parentElement.textContent.trim() === el.textContent.trim()) {
+            n = n.parentElement;
+            depth++;
+          }
+          n.style.display = 'none';
+        }
+      }
+    } catch (e2) {}
+  };
+  window.__nfClean();
+  if (window.MutationObserver) {
+    new MutationObserver(function() { window.__nfClean(); }).observe(document.documentElement, { childList: true, subtree: true });
+  }
+  setInterval(function() { window.__nfClean(); }, 1500);
+})();
+"""
 
 /**
  * Patch 29 — the full YouTube watch page for a video, loaded
