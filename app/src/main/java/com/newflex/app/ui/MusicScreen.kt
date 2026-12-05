@@ -48,8 +48,12 @@ import com.newflex.app.ui.theme.NewFlexWhite
  * Music, YouTube only, in the YouTube Music home-page format — built
  * natively inside New Flex (NOT the YT Music app, NOT a youtube.com/music
  * WebView embed). Sections in YT Music home order: Quick Picks, Charts,
- * New Releases, Top Channels, then Moods & Genres (one horizontal row per
- * genre). Every section is a stacked category section with a horizontal
+ * Top in Pakistan, Top in India, New Releases, Top Channels, then
+ * Moods & Genres (one horizontal row per genre). The Charts row is the
+ * US chart (English); the Pakistan and India rows are those regions'
+ * own music charts, and the Moods & Genres shelf starts with
+ * Pakistani, Bollywood and Punjabi rows — so Music is not English-only.
+ * Every section is a stacked category section with a horizontal
  * scrolling row underneath — no chips, no single song list. All data comes
  * from the YouTube Data API (official artist channels); tapping a song
  * plays it right there, inline, in the embedded YouTube player
@@ -72,6 +76,8 @@ fun MusicScreen(
 ) {
     val loading by viewModel.musicLoading.collectAsState()
     val topSongs by viewModel.topSongs.collectAsState()
+    val topPakistan by viewModel.topPakistan.collectAsState()
+    val topIndia by viewModel.topIndia.collectAsState()
     val newAlbums by viewModel.newAlbums.collectAsState()
     val artists by viewModel.musicArtists.collectAsState()
     val genreSections by viewModel.genreSections.collectAsState()
@@ -94,6 +100,7 @@ fun MusicScreen(
     }
 
     val anythingShown = artists.isNotEmpty() || topSongs.isNotEmpty() ||
+        topPakistan.isNotEmpty() || topIndia.isNotEmpty() ||
         newAlbums.isNotEmpty() || genreSections.any { it.second.isNotEmpty() }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -135,6 +142,34 @@ fun MusicScreen(
                     title = "Charts",
                     subtitle = "Top music videos on YouTube right now",
                     items = topSongs,
+                    onItemClick = onItemClick,
+                    playingKey = playingKey,
+                    onPlayClick = onPlaySong
+                )
+            }
+        }
+        // Top in Pakistan — the Pakistan music chart (region PK), so
+        // Pakistani songs show here instead of only English songs.
+        if (topPakistan.isNotEmpty()) {
+            item {
+                ReleaseRowSection(
+                    title = "Top in Pakistan",
+                    subtitle = "Top Pakistani songs on YouTube",
+                    items = topPakistan,
+                    onItemClick = onItemClick,
+                    playingKey = playingKey,
+                    onPlayClick = onPlaySong
+                )
+            }
+        }
+        // Top in India — the India music chart (region IN): Indian /
+        // Bollywood songs.
+        if (topIndia.isNotEmpty()) {
+            item {
+                ReleaseRowSection(
+                    title = "Top in India",
+                    subtitle = "Top Indian and Bollywood songs on YouTube",
+                    items = topIndia,
                     onItemClick = onItemClick,
                     playingKey = playingKey,
                     onPlayClick = onPlaySong
