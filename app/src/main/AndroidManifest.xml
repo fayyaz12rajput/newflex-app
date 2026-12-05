@@ -6,8 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Release alerts (Android 13+ runtime permission, asked when enabled). -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- In-app update: install the downloaded APK without uninstalling. -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- No REQUEST_INSTALL_PACKAGES: the app never downloads or installs
+         APKs itself — updates come through Google Play (patch 22). -->
 
     <application
         android:allowBackup="true"
@@ -44,17 +44,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Serves the downloaded update APK (public Downloads folder) to the
-             system installer for in-app updates. -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="com.newflex.app.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>
     </application>
 
 </manifest>

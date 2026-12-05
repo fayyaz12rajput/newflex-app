@@ -11,14 +11,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,24 +26,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
-import com.newflex.app.data.AppUpdateInfo
-import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
-import com.newflex.app.ui.theme.NewFlexNavyLight
-import com.newflex.app.ui.theme.NewFlexRed
-import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
 
-/**
- * Session-only "Later" flag for the Home update warning: set when the
- * user dismisses the dialog, reset when the app process restarts — so
- * the warning shows again on the next app start while an update is
- * pending. (The old per-version SharedPreferences dismiss is gone;
- * the warning must not be silenced for a whole release.)
- */
-private var updateWarningDismissedThisStart = false
+// Updates come through Google Play — the app never downloads or installs
+// APKs itself, so there is no update check or update dialog here
+// (patch 22, Play Store setup).
 
 @Composable
 fun HomeScreen(
@@ -59,10 +43,7 @@ fun HomeScreen(
     onMoviesTab: () -> Unit,
     onTvTab: () -> Unit,
     onMusicTab: () -> Unit,
-    onPersonClick: (Int) -> Unit,
-    updateInfo: AppUpdateInfo? = null,
-    updateBlocked: Boolean = false,
-    onUpdateClick: () -> Unit = {}
+    onPersonClick: (Int) -> Unit
 ) {
     val loading by viewModel.homeLoading.collectAsState()
     val trendingMovies by viewModel.trendingMovies.collectAsState()
@@ -82,118 +63,7 @@ fun HomeScreen(
     var trailerPlayingKey by remember { mutableStateOf<String?>(null) }
     var musicPlayingKey by remember { mutableStateOf<String?>(null) }
 
-    // Prominent update dialog on Home: when a newer version is found the
-    // app warns on EVERY app start while the update is pending (forced
-    // update). "Later" hides it only for this app start — it is NOT
-    // remembered across starts; the next cold start shows it again.
-    // 14 days after the new release was published the old version locks
-    // instead (see AppUpdater.isPastGrace / UpdateLockScreen), so the
-    // dialog also shows how many grace days are left.
-    var updateDismissed by remember(updateInfo?.version) {
-        mutableStateOf(updateWarningDismissedThisStart)
-    }
-    val graceDays = updateInfo?.let { AppUpdater.graceDaysLeft(it) }
-    if (updateInfo != null && !updateDismissed) {
-        AlertDialog(
-            onDismissRequest = {
-                updateWarningDismissedThisStart = true
-                updateDismissed = true
-            },
-            title = {
-                Text(
-                    text = "New update v${updateInfo.version} is available",
-                    color = NewFlexWhite,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Text(
-                    text = "Download it now — no need to uninstall first, your account and data stay as they are." +
-                        if (graceDays != null) {
-                            " Please update within $graceDays day${if (graceDays == 1L) "" else "s"} — " +
-                                "after that this old version stops working until you update."
-                        } else {
-                            ""
-                        },
-                    color = NewFlexMuted
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        updateDismissed = true
-                        onUpdateClick()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-                ) {
-                    Text(text = "Update", color = NewFlexWhite, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    updateWarningDismissedThisStart = true
-                    updateDismissed = true
-                }) {
-                    Text(text = "Later", color = NewFlexCyan)
-                }
-            }
-        )
-    }
-
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        if (updateInfo != null) {
-            item {
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(
-                            text = "New version ${updateInfo.version} available",
-                            color = NewFlexWhite,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Tap Update to download and install it — no need to uninstall first.",
-                            color = NewFlexMuted,
-                            fontSize = 13.sp
-                        )
-                        if (graceDays != null) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Please update within $graceDays day${if (graceDays == 1L) "" else "s"} — " +
-                                    "after that this old version stops working until you update.",
-                                color = NewFlexRed,
-                                fontSize = 13.sp
-                            )
-                        }
-                        if (updateBlocked) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Allow \"Install unknown apps\" for New Flex in system settings, then tap Update again.",
-                                color = NewFlexRed,
-                                fontSize = 13.sp
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Button(
-                            onClick = onUpdateClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-                        ) {
-                            Text(
-                                text = "Update to ${updateInfo.version}",
-                                color = NewFlexWhite,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
-        }
         // No big headline here: the page starts directly with the first
         // section (Trending) under the top bar — no "New Flex" title, no
         // tagline, no refresh icon in a header row.

@@ -68,8 +68,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import com.newflex.app.BuildConfig
-import com.newflex.app.data.AppUpdateInfo
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ProfilesApi
 import com.newflex.app.data.PublicProfile
@@ -88,7 +86,6 @@ import kotlinx.coroutines.withContext
 
 /** Website pages (also used from Settings — always the latest variant). */
 private const val SITE_HOME_URL = "https://fayyaz12rajput.github.io/"
-private const val SITE_DOWNLOAD_URL = "https://fayyaz12rajput.github.io/download.html"
 private const val SITE_ABOUT_URL = "https://fayyaz12rajput.github.io/about.html"
 private const val SITE_PRIVACY_URL = "https://fayyaz12rajput.github.io/privacy-policy.html"
 
@@ -110,12 +107,7 @@ fun AccountScreen(
     onLogout: () -> Unit,
     onProfileUpdated: (FlexUser) -> Unit,
     onOpenLink: (String) -> Unit,
-    updateInfo: AppUpdateInfo? = null,
-    updateBlocked: Boolean = false,
-    onUpdateClick: () -> Unit = {},
-    onAccountDeleted: () -> Unit = {},
-    /** Opens the website's Download page in the in-app browser (APK download + install in-app). */
-    onDownloadNewVersionClick: () -> Unit = {}
+    onAccountDeleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -439,7 +431,6 @@ fun AccountScreen(
                 onDeleteClick = { showDeleteDialog = true },
                 onLogoutClick = onLogout,
                 onHomeClick = { onOpenLink(SITE_HOME_URL) },
-                onDownloadClick = onDownloadNewVersionClick,
                 onAboutClick = { onOpenLink(SITE_ABOUT_URL) }
             )
             return@Column
@@ -772,50 +763,6 @@ fun AccountScreen(
             )
         }
         Spacer(modifier = Modifier.height(24.dp))
-
-        Text(
-            text = "App Update",
-            color = NewFlexWhite,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold
-        )
-        Spacer(modifier = Modifier.height(4.dp))
-        if (updateInfo != null) {
-            Text(
-                text = "New version ${updateInfo.version} is available.",
-                color = NewFlexWhite,
-                fontSize = 14.sp
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "Tap Update to download and install it — no need to uninstall first.",
-                color = NewFlexMuted,
-                fontSize = 13.sp
-            )
-            if (updateBlocked) {
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "Allow \"Install unknown apps\" for New Flex in system settings, then tap Update again.",
-                    color = Color(0xFFF87171),
-                    fontSize = 13.sp
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = onUpdateClick,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-            ) {
-                Text(text = "Update to ${updateInfo.version}", color = NewFlexWhite, fontWeight = FontWeight.Bold)
-            }
-        } else {
-            Text(
-                text = "You are on version ${BuildConfig.VERSION_NAME} — the latest available.",
-                color = NewFlexMuted,
-                fontSize = 13.sp
-            )
-        }
-        Spacer(modifier = Modifier.height(24.dp))
         if (error != null) {
             Text(text = error ?: "", color = Color(0xFFF87171), fontSize = 14.sp)
             Spacer(modifier = Modifier.height(8.dp))
@@ -861,7 +808,6 @@ private fun SettingsContent(
     onDeleteClick: () -> Unit,
     onLogoutClick: () -> Unit,
     onHomeClick: () -> Unit,
-    onDownloadClick: () -> Unit,
     onAboutClick: () -> Unit
 ) {
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -1011,12 +957,6 @@ private fun SettingsContent(
         title = "Home",
         subtitle = "New Flex website — new movies, shows and music.",
         onClick = onHomeClick
-    )
-    Spacer(modifier = Modifier.height(12.dp))
-    SettingsLinkRow(
-        title = "Download New Versions",
-        subtitle = "Get the latest New Flex APK — download and install in-app.",
-        onClick = onDownloadClick
     )
     Spacer(modifier = Modifier.height(12.dp))
     SettingsLinkRow(

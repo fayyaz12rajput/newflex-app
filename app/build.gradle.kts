@@ -49,8 +49,9 @@ android {
 
     // Release signing with a fixed keystore (passed as Gradle properties from
     // GitHub repo secrets). A fixed key makes every release build carry the
-    // same signature, so the app can update itself in place — no uninstall
-    // needed between versions. When the properties are absent (e.g. a local
+    // same signature, so Google Play accepts the AAB/APK as an update to the
+    // same app and users keep their accounts and data — no uninstall needed
+    // between versions. When the properties are absent (e.g. a local
     // debug build) the release build simply stays unsigned.
     //
     // CI contract: the workflow decodes the release keystore to

@@ -44,10 +44,10 @@ import com.newflex.app.ui.theme.NewFlexWhite
  * Full-screen video is supported; back first exits full-screen,
  * then goes back in page history, then leaves the screen.
  *
- * When [onApkDownload] is set (the website's Download page), tapping
- * an APK link does not leave the app either: the download is handed to
- * the app's own DownloadManager + FileProvider install flow, so the
- * install prompt opens automatically once the download finishes.
+ * APK links are NOT handled here: the app never downloads or installs
+ * APKs itself — updates come through Google Play (patch 22, Play
+ * Store setup). A download link tapped in this WebView simply does
+ * nothing; the website's Download page is for browsers.
  */
 private class FullscreenHandle {
     var hide: (() -> Unit)? = null
@@ -57,8 +57,7 @@ private class FullscreenHandle {
 fun InAppBrowserScreen(
     url: String,
     title: String,
-    onBack: () -> Unit,
-    onApkDownload: ((String) -> Unit)? = null
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -122,19 +121,6 @@ fun InAppBrowserScreen(
                     // Lets embedded videos autoplay after the rewarded ad.
                     settings.mediaPlaybackRequiresUserGesture = false
                     webViewClient = WebViewClient()
-                    // APK links (e.g. the Download button on the website's
-                    // Download page) are handed to the app's own download +
-                    // install flow instead of leaving the app — the install
-                    // prompt opens automatically when the download ends.
-                    if (onApkDownload != null) {
-                        setDownloadListener { downloadUrl, _, _, mimeType, _ ->
-                            if (downloadUrl.endsWith(".apk", ignoreCase = true) ||
-                                mimeType == "application/vnd.android.package-archive"
-                            ) {
-                                onApkDownload(downloadUrl)
-                            }
-                        }
-                    }
                     webChromeClient = object : WebChromeClient() {
                         private var customView: View? = null
                         private var customViewCallback: CustomViewCallback? = null
