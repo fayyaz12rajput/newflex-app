@@ -7,6 +7,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
+import android.webkit.WebSettings
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -66,21 +67,28 @@ private class PlayerFullscreenHandle {
  * on play. Videos still stream from YouTube (no downloading or
  * re-hosting).
  *
- * Playback is the plain YouTube embed (patch 14): a single
- * <iframe src="https://www.youtube.com/embed/<videoId>..."> in a
- * WebView, exactly the standard embed code YouTube itself hands out
- * (title, allow list, referrerpolicy, allowfullscreen). There is NO
- * IFrame Player API here — no iframe_api script, no YT.Player, no
- * JavaScript bridge back to the app, no enablejsapi. Patches 12 and
- * 13 both still gated the visible player on that JS handshake
- * (ready/error/timeout callbacks): when the handshake silently never
- * happened on the phone, the app covered the player with its own
- * "Couldn't load this video." — on EVERY video — even though the
- * embed itself is what plays the video. That gate is gone: the
- * iframe IS the player, and nothing in the app hides it for being
- * quiet. The YouTube Data API v3 is ONLY for video metadata (title,
- * views, etc.) — it does NOT play video streams, so playback never
- * depends on it.
+ * Playback is the plain YouTube embed opened as a real browser
+ * view (patch 17, per Muhammad's instruction to set the video up
+ * in a web browser view inside the app): the WebView loads the
+ * embed page itself — https://www.youtube.com/embed/<videoId>... —
+ * directly as its main frame with loadUrl, exactly as a browser
+ * would open it. Patch 14 wrapped the same embed in a nested
+ * <iframe> inside a local HTML page loaded with loadDataWithBaseURL;
+ * on the phone that left a black, empty box on every video — the
+ * local page "finished" instantly (so the spinner went away and no
+ * error showed), while the nested iframe never rendered at all, and
+ * the app could not even see the iframe failing. Loading the embed
+ * as the main frame fixes that: onPageFinished / onReceivedError
+ * now observe the real YouTube page, and there is no nested iframe
+ * to silently stay black. There is NO IFrame Player API here — no
+ * iframe_api script, no YT.Player, no JavaScript bridge back to
+ * the app, no enablejsapi. The YouTube Data API v3 is ONLY for
+ * video metadata (title, views, etc.) — it does NOT play video
+ * streams, so playback never depends on it. If the embed page
+ * itself fails to load, Retry reloads it, and "Open in browser
+ * view" loads the full YouTube watch page
+ * (https://www.youtube.com/watch?v=<videoId>) in the same WebView
+ * — the video in a full browser view, with YouTube's own UI.
  *
  * Layout follows YouTube's own watch page: the video plays on top
  * (embedded IFrame player, rel=0, modestbranding=1, playsinline=1,
@@ -128,6 +136,9 @@ fun InlineYouTubePlayer(
     var pageFailed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
+    // True once the user taps "Open in browser view": the WebView
+    // then shows the full YouTube watch page instead of the embed.
+    var browserView by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     val fullscreenHandle = remember { PlayerFullscreenHandle() }
 
@@ -136,6 +147,7 @@ fun InlineYouTubePlayer(
     LaunchedEffect(videoKey) {
         pageFinished = false
         pageFailed = false
+        browserView = false
         detail = null
         if (videoKey.isBlank()) return@LaunchedEffect
         detail = withContext(Dispatchers.IO) { YouTubeApi.getVideoDetail(videoKey) }
@@ -163,7 +175,7 @@ fun InlineYouTubePlayer(
                 .aspectRatio(16f / 9f)
                 .background(Color.Black)
         ) {
-            key(videoKey, reloadNonce) {
+            key(videoKey, reloadNonce, browserView) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
@@ -171,6 +183,20 @@ fun InlineYouTubePlayer(
                             webViewRef = this
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            // A real browser view for video: allow mixed
+                            // content (YouTube serves video over https,
+                            // but its sub-resources must never be
+                            // blocked), hardware layer so video frames
+                            // actually render instead of a black box.
+                            settings.mixedContentMode =
+                                WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.databaseEnabled = true
+                            settings.useWideViewPort = true
+                            settings.loadWithOverviewMode = true
+                            settings.cacheMode = WebSettings.LOAD_DEFAULT
+                            settings.allowContentAccess = true
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
                             // Lets the embed autoplay on tap (the tap is
                             // the user gesture, so it plays with sound).
                             settings.mediaPlaybackRequiresUserGesture = false
@@ -214,16 +240,21 @@ fun InlineYouTubePlayer(
                                     // can never open a YouTube page here.
                                     if (request?.isForMainFrame == false) return false
                                     val url = request?.url?.toString() ?: return true
+                                    // In browser-view mode the WebView IS a
+                                    // YouTube browser: any youtube.com page
+                                    // (watch page, channel, results) may
+                                    // load on the main frame.
+                                    if (browserView &&
+                                        (url.startsWith("https://www.youtube.com/") ||
+                                            url.startsWith("https://m.youtube.com/") ||
+                                            url.startsWith("https://consent.youtube.com/"))
+                                    ) return false
                                     // YouTube's consent interstitial loads
                                     // on the main frame in some regions —
                                     // blocking it stalls the embed.
-                                    // The base URL itself
-                                    // (loadDataWithBaseURL base) must also
-                                    // be allowed — it is not an embed URL,
-                                    // so a strict allowlist could block the
-                                    // initial load before any video loads.
                                     return !(url.startsWith("https://www.youtube.com/embed/") ||
                                         url.startsWith("https://www.youtube-nocookie.com/embed/") ||
+                                        url.startsWith("https://www.youtube.com/watch?v=") ||
                                         url.startsWith("https://consent.youtube.com/") ||
                                         url == "https://www.youtube.com" ||
                                         url == "https://www.youtube.com/" ||
@@ -266,13 +297,21 @@ fun InlineYouTubePlayer(
                             fullscreenHandle.hide = {
                                 (webChromeClient as? WebChromeClient)?.onHideCustomView()
                             }
-                            loadDataWithBaseURL(
-                                "https://www.youtube.com",
-                                youtubeEmbedHtml(videoKey),
-                                "text/html",
-                                "utf-8",
-                                null
-                            )
+                            // Browser view: load the YouTube page
+                            // itself as the main frame — the embed page
+                            // normally, the full watch page in browser-view
+                            // mode. Patch 14 loaded a local HTML page
+                            // (loadDataWithBaseURL) with the embed nested
+                            // inside it as an <iframe>; on the phone the
+                            // local page "finished" at once while the
+                            // nested iframe stayed black and empty, and
+                            // the app could not see it failing. Loading
+                            // the page directly removes that failure mode.
+                            if (browserView) {
+                                loadUrl(youtubeWatchUrl(videoKey))
+                            } else {
+                                loadUrl(youtubeEmbedUrl(videoKey))
+                            }
                         }
                     },
                     // Destroy the WebView when it leaves composition (a
@@ -288,9 +327,8 @@ fun InlineYouTubePlayer(
                     }
                 )
             }
-            // Loading until the embed page itself finishes — the page
-            // HTML finishes in a blink, so this spinner is brief and
-            // never waits on any player callback.
+            // Loading until the YouTube page itself finishes — the
+            // spinner is brief and never waits on any player callback.
             if (!pageFinished && !pageFailed) {
                 CircularProgressIndicator(
                     color = NewFlexCyan,
@@ -319,6 +357,18 @@ fun InlineYouTubePlayer(
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
                     ) {
                         Text(text = "Retry", color = NewFlexWhite, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            browserView = true
+                            pageFailed = false
+                            pageFinished = false
+                            reloadNonce++
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
+                    ) {
+                        Text(text = "Open in browser view", color = NewFlexWhite, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -434,28 +484,30 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
 }
 
 /**
- * Plain YouTube embed page (patch 14) — exactly the standard embed
- * code YouTube hands out for a video, with this video's id in it:
- * one <iframe> carrying the embed URL, the standard allow list,
- * referrerpolicy and allowfullscreen. No JavaScript at all: no
- * iframe_api script, no YT.Player, no bridge, no enablejsapi. The
- * iframe IS the player — it plays on its own, with its own controls
- * (play/pause/seek/fullscreen). The app never hides it for being
- * quiet, and never shows its own error over it.
- * Safety: rel=0 (related videos only from the same channel, never
- * another channel), modestbranding=1, playsinline=1, iv_load_policy=3
- * (no annotations).
+ * Patch 17 — browser view: the WebView loads the YouTube page
+ * itself as its main frame, instead of a nested <iframe> inside a
+ * local HTML page (patch 14). The nested iframe stayed black and
+ * empty on the phone while the local page reported "finished", so
+ * the player showed a black box with no spinner and no error.
+ * [youtubeEmbedUrl] is the plain embed page (same parameters as
+ * the standard Share > Embed snippet: autoplay, rel=0 so related
+ * videos only come from the same channel, modestbranding=1,
+ * playsinline=1, iv_load_policy=3). [youtubeWatchUrl] is the full
+ * YouTube watch page, used when the user taps "Open in browser
+ * view" — the video in a full browser view with YouTube's own UI.
+ * No JavaScript bridge, no iframe_api, no YT.Player, no enablejsapi.
  * The Data API is NOT used here — it only returns metadata, never a
  * video stream.
  * Note: the "?si=..." token in a copied Share > Embed snippet is a
  * per-video share token for that one video — it is NOT copied here,
  * because it does not belong to any other video.
  */
-private fun youtubeEmbedHtml(videoKey: String): String {
-    val safeKey = videoKey.trim().replace("[^A-Za-z0-9_-]".toRegex(), "")
-    return "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-        "<style>html,body{margin:0;padding:0;background:#000;height:100%;}" +
-        "iframe{width:100%;height:100%;border:0;}</style></head><body>" +
-        "<iframe src=\"https://www.youtube.com/embed/$safeKey?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3\" title=\"YouTube video player\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\" referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>" +
-        "</body></html>"
-}
+private fun safeVideoKey(videoKey: String): String =
+    videoKey.trim().replace("[^A-Za-z0-9_-]".toRegex(), "")
+
+private fun youtubeEmbedUrl(videoKey: String): String =
+    "https://www.youtube.com/embed/${safeVideoKey(videoKey)}?autoplay=1&rel=0&modestbranding=1&playsinline=1&iv_load_policy=3"
+
+private fun youtubeWatchUrl(videoKey: String): String =
+    "https://www.youtube.com/watch?v=" + "${safeVideoKey(videoKey)}"
+
