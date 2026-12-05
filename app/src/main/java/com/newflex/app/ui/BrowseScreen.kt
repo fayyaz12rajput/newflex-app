@@ -68,7 +68,8 @@ fun BrowseScreen(
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
-                onItemClick = onItemClick
+                onItemClick = onItemClick,
+                onRetry = { viewModel.loadMovies() }
             )
         }
         BrowseTab.TV -> {
@@ -81,6 +82,7 @@ fun BrowseScreen(
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
                 onItemClick = onItemClick,
+                onRetry = { viewModel.loadTv() },
                 footer = {
                     PersonCircleRow(
                         title = "Top TV Stars",
@@ -108,6 +110,7 @@ private fun BrowseContent(
     tmdbConfigured: Boolean,
     sections: List<Pair<String, List<ReleaseItem>>>,
     onItemClick: (ReleaseItem) -> Unit,
+    onRetry: () -> Unit = {},
     footer: (@Composable () -> Unit)? = null
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -148,7 +151,14 @@ private fun BrowseContent(
             item { footer() }
         }
         if (!loading && tmdbConfigured && sections.all { it.second.isEmpty() }) {
-            item { EmptyState("Nothing here yet. Check your connection and try again.") }
+            // Patch 33 — a failed load says so, with a Retry button,
+            // instead of a bare "nothing here" line nobody can act on.
+            item {
+                LoadErrorCard(
+                    message = "Couldn't load. Check your connection and tap Retry.",
+                    onRetry = onRetry
+                )
+            }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
