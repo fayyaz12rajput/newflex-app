@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebSettings
 import android.webkit.WebViewClient
@@ -54,6 +55,7 @@ import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexViolet
 import com.newflex.app.ui.theme.NewFlexWhite
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** Plain holder (not state): assigned inside the WebView factory, read by BackHandler. */
@@ -130,11 +132,14 @@ private class PlayerFullscreenHandle {
  * Full-screen works (WebChromeClient custom view); back first exits
  * full-screen. Leaving the screen destroys the WebView, so playback
  * stops when the user navigates away. While the page loads, a spinner
- * shows until the page itself finishes loading. The ONLY error the
- * app shows is a genuine main-frame load failure (the page itself
- * could not load at all) — a video that fails inside the embed shows
- * YouTube's own message inside the player, and Retry reloads the
- * embed.
+ * shows until the embed itself confirms it loaded (patch 26 — the host
+ * page finishes instantly, so waiting only for it hid the spinner into
+ * a black box). The app shows an error when the embed page itself
+ * fails to load, when the iframe fails or hangs (patch 26: subframe
+ * errors on the embed URL count, plus a 20s watchdog) — a failed
+ * embed is never a silent black box again. A video that fails inside
+ * the embed shows YouTube's own message inside the player, and Retry
+ * reloads the embed.
  *
  * Patch 24 — the picture was still black on the phone after patch 21
  * (playsinline + hardware acceleration): sound played, the player box
@@ -148,6 +153,32 @@ private class PlayerFullscreenHandle {
  * Compose graphics-layer clip (DetailScreen banner). A "Watch on
  * YouTube" button under the player opens the same video in real
  * Chrome as a fallback, so the user is never stuck with sound only.
+ *
+ * Patch 26 — the picture was STILL black on the phone with the patch
+ * 24 build installed (Breaking Bad detail page, 2026-12-05 12:01 PM:
+ * black box, no chrome, no spinner, no error — but "Watch on
+ * YouTube" visible, proving patch 24 was installed; and the live APK
+ * was re-verified: patch 24 in DEX, hardwareAccelerated=true,
+ * no app-code setLayerType). So the layer was NOT the (only) cause,
+ * and the earlier "audio plays" reports cannot prove the embed ever
+ * loaded — the trailer tap shows a rewarded ad first, and the ad's
+ * own sound can be mistaken for the video's. The app had a blind
+ * spot that made any embed failure look exactly like this: the host
+ * page is tiny local HTML, so it finishes instantly (spinner hides),
+ * while the iframe inside it loads on its own — and subframe errors
+ * were deliberately ignored, the iframe's load was never confirmed,
+ * and there was no timeout. A failed or hung iframe (youtube.com
+ * unreachable / stalled on the phone's network — the same network
+ * that cannot even reach supabase.co) therefore renders as a silent
+ * black box with no error and no way to tell. Patch 26 closes that
+ * blind spot: the host page reports the iframe's onload/onerror back
+ * through document.title (our own host page's script only — still
+ * no YouTube IFrame API, no YT.Player, no enablejsapi), subframe
+ * errors/HTTP errors on the embed URL count as failures, and a 20s
+ * watchdog turns a hung embed into a visible error with Retry,
+ * "Open in browser view" and "Watch on YouTube". The spinner now
+ * also waits for the iframe to confirm, so it never vanishes into
+ * a black box while the embed is still loading.
  */
 @Composable
 fun InlineYouTubePlayer(
@@ -167,6 +198,17 @@ fun InlineYouTubePlayer(
     // A failure inside the iframe is YouTube's own error, shown by
     // YouTube inside the player — the app does not cover it.
     var pageFailed by remember { mutableStateOf(false) }
+    // Patch 26 — the iframe's own load state. The host page finishes
+    // instantly (it is tiny local HTML), so pageFinished says nothing
+    // about the embed: the iframe loads on its own, and until patch 26
+    // its failure was invisible (subframe errors ignored, no onload
+    // confirmation, no timeout) — a failed/hung embed rendered as a
+    // silent black box. embedLoaded turns true only when the iframe
+    // reports its onload back through document.title; embedFailed
+    // turns true on an iframe error, an HTTP error on the embed URL,
+    // or the 20s watchdog below.
+    var embedLoaded by remember { mutableStateOf(false) }
+    var embedFailed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
     // True once the user taps "Open in browser view": the WebView
@@ -180,10 +222,27 @@ fun InlineYouTubePlayer(
     LaunchedEffect(videoKey) {
         pageFinished = false
         pageFailed = false
+        embedLoaded = false
+        embedFailed = false
         browserView = false
         detail = null
         if (videoKey.isBlank()) return@LaunchedEffect
         detail = withContext(Dispatchers.IO) { YouTubeApi.getVideoDetail(videoKey) }
+    }
+
+    // Patch 26 — watchdog: the host page finishes instantly, so the
+    // spinner used to vanish into a black box while the iframe was
+    // still loading (or hung forever). If the iframe has neither
+    // confirmed its load nor failed within 20s of the host page
+    // finishing, treat it as failed — the error UI (Retry / browser
+    // view / Watch on YouTube) appears instead of a silent black box.
+    // The effect restarts whenever any of its keys change, so a late
+    // load confirmation cancels the pending timeout.
+    LaunchedEffect(pageFinished, embedLoaded, embedFailed, browserView, reloadNonce) {
+        if (!browserView && pageFinished && !embedLoaded && !embedFailed) {
+            delay(20_000)
+            if (!embedLoaded && !embedFailed) embedFailed = true
+        }
     }
 
     BackHandler(enabled = isFullscreen) {
@@ -282,6 +341,40 @@ fun InlineYouTubePlayer(
                                     if (request?.isForMainFrame == true && !pageFinished) {
                                         pageFailed = true
                                     }
+                                    // Patch 26 — EXCEPT when the failing
+                                    // subframe IS the embed iframe
+                                    // itself (youtube.com/embed): then
+                                    // there is no player at all, and
+                                    // ignoring it is what rendered a
+                                    // blocked/stalled youtube.com as a
+                                    // silent black box. A failed embed
+                                    // load counts, and the error UI
+                                    // appears (Retry / browser view).
+                                    val failingUrl = request?.url?.toString().orEmpty()
+                                    if (!embedLoaded &&
+                                        (failingUrl.contains("youtube.com/embed") ||
+                                            failingUrl.contains("youtube-nocookie.com/embed"))
+                                    ) {
+                                        embedFailed = true
+                                    }
+                                }
+
+                                override fun onReceivedHttpError(
+                                    view: WebView?,
+                                    request: WebResourceRequest?,
+                                    errorResponse: WebResourceResponse?
+                                ) {
+                                    // Patch 26 — an HTTP error (4xx/5xx)
+                                    // on the embed iframe itself is a
+                                    // failed embed too: without this the
+                                    // player stays black with no error.
+                                    val failingUrl = request?.url?.toString().orEmpty()
+                                    if (!embedLoaded &&
+                                        (failingUrl.contains("youtube.com/embed") ||
+                                            failingUrl.contains("youtube-nocookie.com/embed"))
+                                    ) {
+                                        embedFailed = true
+                                    }
                                 }
 
                                 override fun shouldOverrideUrlLoading(
@@ -334,6 +427,24 @@ fun InlineYouTubePlayer(
                             webChromeClient = object : WebChromeClient() {
                                 private var customView: View? = null
                                 private var customViewCallback: CustomViewCallback? = null
+
+                                // Patch 26 — the iframe reports its
+                                // load back through the host page's
+                                // document.title (the iframe's onload /
+                                // onerror handlers in youtubeEmbedHtml
+                                // set it). This is our own host page's
+                                // script only — not the YouTube IFrame
+                                // API, no YT.Player, no enablejsapi.
+                                // Only honoured in embed mode: in
+                                // browser-view mode the watch page sets
+                                // its own titles.
+                                override fun onReceivedTitle(view: WebView?, title: String?) {
+                                    if (browserView) return
+                                    when (title) {
+                                        EMBED_LOADED_TITLE -> embedLoaded = true
+                                        EMBED_ERROR_TITLE -> embedFailed = true
+                                    }
+                                }
 
                                 override fun onShowCustomView(
                                     view: View,
@@ -399,17 +510,28 @@ fun InlineYouTubePlayer(
                     }
                 )
             }
-            // Loading until the YouTube page itself finishes — the
-            // spinner is brief and never waits on any player callback.
-            if (!pageFinished && !pageFailed) {
+            // Loading until the embed itself confirms it loaded —
+            // patch 26: the host page finishes instantly, so waiting
+            // only for pageFinished used to hide the spinner into a
+            // black box while the iframe was still loading (or hung).
+            // In browser-view mode there is no iframe to confirm, so
+            // the old page-only rule applies there.
+            val showSpinner = if (browserView) {
+                !pageFinished && !pageFailed
+            } else {
+                !embedLoaded && !pageFailed && !embedFailed
+            }
+            if (showSpinner) {
                 CircularProgressIndicator(
                     color = NewFlexCyan,
                     modifier = Modifier.align(Alignment.Center)
                 )
             }
-            if (pageFailed) {
+            if (pageFailed || embedFailed) {
                 // The embed page itself could not load at all (no
-                // network / page error). Retry reloads the embed.
+                // network / page error) — or, patch 26, the iframe
+                // inside it failed or hung (youtube.com unreachable
+                // on this network). Retry reloads the embed.
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -424,6 +546,8 @@ fun InlineYouTubePlayer(
                         onClick = {
                             pageFailed = false
                             pageFinished = false
+                            embedLoaded = false
+                            embedFailed = false
                             reloadNonce++
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
@@ -436,6 +560,8 @@ fun InlineYouTubePlayer(
                             browserView = true
                             pageFailed = false
                             pageFinished = false
+                            embedLoaded = false
+                            embedFailed = false
                             reloadNonce++
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
@@ -622,6 +748,14 @@ fun playInlineWithRewarded(activity: Activity?, onPlay: () -> Unit) {
  */
 private const val EMBED_ORIGIN = "https://com.newflex.app"
 
+// Patch 26 — sentinels the iframe reports back through the host
+// page's document.title (see youtubeEmbedHtml): the iframe's onload
+// sets EMBED_LOADED_TITLE, its onerror sets EMBED_ERROR_TITLE, and
+// WebChromeClient.onReceivedTitle reads them. Plain strings on our
+// own host page — not the YouTube IFrame API.
+private const val EMBED_LOADED_TITLE = "__NF_EMBED_LOADED__"
+private const val EMBED_ERROR_TITLE = "__NF_EMBED_ERROR__"
+
 private fun safeVideoKey(videoKey: String): String =
     videoKey.trim().replace("[^A-Za-z0-9_-]".toRegex(), "")
 
@@ -632,8 +766,17 @@ private fun youtubeEmbedHtml(videoKey: String): String {
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">" +
         "<style>html,body{margin:0;padding:0;width:100%;height:100%;background:#000;overflow:hidden}" +
         "iframe{width:100%;height:100%;border:0;display:block}</style></head><body>" +
+        // Patch 26 — the iframe reports its own load back to the app
+        // by setting the host page's document.title (onload = the
+        // embed document arrived; onerror = it failed). This is a
+        // plain inline handler on OUR host page — still no YouTube
+        // IFrame API, no YT.Player, no enablejsapi. Without it the
+        // app cannot tell a loaded embed from a failed/hung one, and
+        // a blocked youtube.com renders as a silent black box.
         "<iframe src=\"https://www.youtube.com/embed/" + id +
         "?autoplay=1&amp;rel=0&amp;playsinline=1&amp;origin=" + EMBED_ORIGIN + "\"" +
+        " onload=\"document.title='" + EMBED_LOADED_TITLE + "'\"" +
+        " onerror=\"document.title='" + EMBED_ERROR_TITLE + "'\"" +
         " allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share\"" +
         " referrerpolicy=\"strict-origin-when-cross-origin\" allowfullscreen></iframe>" +
         "</body></html>"
