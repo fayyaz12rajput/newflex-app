@@ -222,9 +222,9 @@ object AdsManager {
         val count = nextCount(activity, KEY_VIDEO_TAP_COUNT)
         when {
             count % LONG_AD_EVERY == 0 ->
-                showCappedFullScreenAd(activity, useRewarded = true, LONG_AD_CAP_MS, onDone)
+                showCappedFullScreenAd(activity, useRewarded = true, capMs = LONG_AD_CAP_MS, onDone = onDone)
             count % SHORT_AD_EVERY == 0 ->
-                showCappedFullScreenAd(activity, useRewarded = false, SHORT_AD_CAP_MS, onDone)
+                showCappedFullScreenAd(activity, useRewarded = false, capMs = SHORT_AD_CAP_MS, onDone = onDone)
             else -> onDone()
         }
     }
