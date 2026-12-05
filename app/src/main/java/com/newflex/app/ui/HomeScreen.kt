@@ -243,6 +243,10 @@ fun HomeScreen(
                 )
             }
         }
+        // Ad 1 of 2 in the page body (patch 18): banner ads live
+        // inside the body, scrolling with the content — never in
+        // the header or footer.
+        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         if (upcoming.isNotEmpty()) {
             item {
                 ReleaseRowSection(
@@ -297,6 +301,8 @@ fun HomeScreen(
                 }
             }
         }
+        // Ad 2 of 2 in the page body (patch 18).
+        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         // Genre rows: Action, Comedy, Drama, Romance, Horror, Thriller, Sci-Fi, Animation.
         homeGenres.forEach { (genreTitle, genreItems) ->
             if (genreItems.isNotEmpty()) {

@@ -96,6 +96,10 @@ fun NotificationsScreen(
                 } else {
                     items(movies) { item -> SongRow(item = item, onClick = { onItemClick(item) }) }
                 }
+                // Ad 1 of 2 in the page body (patch 18): banner ads
+                // live inside the body, scrolling with the content —
+                // never in the header or footer.
+                item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 item {
                     SectionHeader(
                         title = "TV shows airing today",
@@ -107,6 +111,8 @@ fun NotificationsScreen(
                 } else {
                     items(tv) { item -> SongRow(item = item, onClick = { onItemClick(item) }) }
                 }
+                // Ad 2 of 2 in the page body (patch 18).
+                item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 item {
                     SectionHeader(
                         title = "New music today",

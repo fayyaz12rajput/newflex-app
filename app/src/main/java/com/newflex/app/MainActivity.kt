@@ -70,7 +70,6 @@ import com.newflex.app.data.SupabaseAuth
 import com.newflex.app.ui.AccountScreen
 import com.newflex.app.ui.AdsManager
 import com.newflex.app.ui.AuthScreen
-import com.newflex.app.ui.BannerAd
 import com.newflex.app.ui.BrowseScreen
 import com.newflex.app.ui.BrowseTab
 import com.newflex.app.ui.ChannelScreen
@@ -322,10 +321,11 @@ private fun MainNav(
     Scaffold(
         containerColor = NewFlexNavy,
         topBar = {
-            // Two ads on every page (patch 14): one banner pinned at
-            // the top and one at the bottom, both in Scaffold slots,
-            // so they reserve layout space and can never cover content
-            // or the video player, and never block a tap on a video.
+            // No ads in the header or footer (patch 18, per
+            // Muhammad): the two banner ads on every page live
+            // inside the page body instead, scrolling with the
+            // content — see BannerAd in each screen. The top bar
+            // here is only the logo, search, bell and account.
             Column {
                 if (showTopBar) {
                     TopAppBar(
@@ -405,12 +405,10 @@ private fun MainNav(
                     }
                     )
                 }
-                BannerAd()
             }
         },
         bottomBar = {
             Column {
-                BannerAd()
                 if (showBottomBar) {
                     NavigationBar(containerColor = NewFlexNavyLight) {
                         BOTTOM_TABS.forEach { tab ->

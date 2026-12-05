@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
@@ -120,7 +121,12 @@ private fun BrowseContent(
                 ) { CircularProgressIndicator(color = NewFlexCyan) }
             }
         }
-        sections.forEach { (sectionTitle, items) ->
+        // Two banner ads inside the page body (patch 18): one
+        // after the first section, one at the end of the sections —
+        // never in the header or footer.
+        val firstSectionIndex = sections.indexOfFirst { it.second.isNotEmpty() }
+        val hasSections = firstSectionIndex >= 0
+        sections.forEachIndexed { index, (sectionTitle, items) ->
             if (items.isNotEmpty()) {
                 item {
                     ReleaseRowSection(
@@ -129,7 +135,13 @@ private fun BrowseContent(
                         onItemClick = onItemClick
                     )
                 }
+                if (index == firstSectionIndex) {
+                    item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                }
             }
+        }
+        if (hasSections) {
+            item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
         if (footer != null) {
             item { footer() }
@@ -217,7 +229,7 @@ fun TrailersScreen(
         if (trailers.isEmpty()) {
             item { EmptyState("No trailers yet. Add your free TMDB key to see trailers here.") }
         }
-        items(trailers) { trailer ->
+        itemsIndexed(trailers) { index, trailer ->
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 TrailerCard(
                     item = trailer,
@@ -233,6 +245,14 @@ fun TrailersScreen(
                     isPlaying = trailer.youtubeKey == playingKey
                 )
             }
+            // Two banner ads inside the page body (patch 18): one
+            // after the 3rd trailer, one at the end of the list.
+            if (index == 2) {
+                BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            }
+        }
+        if (trailers.isNotEmpty()) {
+            item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
