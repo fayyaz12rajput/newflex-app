@@ -289,7 +289,7 @@ object YouTubeApi {
      * Resolves the official free full movie for one TMDB movie.
      * Resolution order (cheapest first):
      * 1. Device disk cache (30 days).
-     * 2. Supabase `public.full_movies` — shared across ALL users, so the
+     * 2. Firestore `full_movies` — shared across ALL users, so the
      *    YouTube search runs ONCE per movie globally. A cached Found row
      *    is re-verified with a 1-unit videos.list call (embeddable +
      *    public + full-length); if the video is gone the row is cleared

@@ -1,0 +1,59 @@
+rules_version = '2';
+
+// New Flex — Cloud Firestore security rules (project new-flex-98d76).
+// Fresh base (v1.4 patch 26): the app moved from Supabase to Firebase.
+// Collections mirror the old Supabase tables with the same fields:
+//   profiles     — public.profiles  (doc id = Firebase Auth uid)
+//   messages     — public.messages  (chat was removed from the app in
+//                  v1.3, so this collection is empty and unused; kept
+//                  for format parity)
+//   full_movies  — public.full_movies (doc id = TMDB id as a string)
+//   reviews      — public.reviews   (reviews were removed from the app
+//                  in v1.3; collection kept for format parity)
+//   private_profiles — phone number only, owner-only (the old Supabase
+//                  user_metadata held phone privately; there was never
+//                  a phone column in the public profiles table).
+// Deploy with: firebase deploy --only firestore:rules
+// (or paste into Firebase console > Firestore Database > Rules).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Public profiles — anyone can read; only the owner can
+    // create/update/delete their own document.
+    match /profiles/{userId} {
+      allow read: if true;
+      allow create, update, delete: if request.auth != null
+        && request.auth.uid == userId;
+    }
+
+    // Private phone number — only the owner, read and write.
+    match /private_profiles/{userId} {
+      allow read, write: if request.auth != null
+        && request.auth.uid == userId;
+    }
+
+    // Full-movie cache — anyone can read; only signed-in users can
+    // write. Guests fall back to resolving directly (one search per
+    // device, disk-cached), as the app already handles.
+    match /full_movies/{tmdbId} {
+      allow read: if true;
+      allow create, update, delete: if request.auth != null;
+    }
+
+    // Reviews — anyone can read; owners manage their own rows.
+    match /reviews/{reviewId} {
+      allow read: if true;
+      allow create: if request.auth != null
+        && request.auth.uid == request.resource.data.user_id;
+      allow update, delete: if request.auth != null
+        && request.auth.uid == resource.data.user_id;
+    }
+
+    // Messages (chat removed from the app) — anyone can read;
+    // only signed-in users can write.
+    match /messages/{messageId} {
+      allow read: if true;
+      allow create, update, delete: if request.auth != null;
+    }
+  }
+}

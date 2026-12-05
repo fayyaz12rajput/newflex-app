@@ -57,13 +57,11 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import coil.compose.AsyncImage
 import com.google.android.gms.ads.MobileAds
-import com.newflex.app.data.AuthResult
-import com.newflex.app.data.AuthSession
+import com.newflex.app.data.FlexAuth
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
-import com.newflex.app.data.SupabaseAuth
 import com.newflex.app.ui.AccountScreen
 import com.newflex.app.ui.AdsManager
 import com.newflex.app.ui.AuthScreen
@@ -112,7 +110,7 @@ private sealed interface AuthState {
     data object Checking : AuthState
     /** No account needed — the app opens straight into browsing. */
     data object Guest : AuthState
-    data class LoggedIn(val user: FlexUser, val accessToken: String) : AuthState
+    data class LoggedIn(val user: FlexUser) : AuthState
 }
 
 class MainActivity : ComponentActivity() {
@@ -135,43 +133,30 @@ class MainActivity : ComponentActivity() {
             NewFlexTheme {
                 val context = LocalContext.current
                 var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
-                // Restore the saved session. Supabase access tokens expire
-                // after 1 hour, so a stored token is validated first and
-                // refreshed with the saved refresh token when it is expired
-                // or rejected — the login now persists until uninstall or
-                // explicit log out, not just until the token expires.
-                // With no saved session the app opens as a guest.
+                // Restore the saved session. Firebase Auth persists
+                // the signed-in user itself and refreshes its token,
+                // so the login persists until uninstall or explicit
+                // log out. With no signed-in user the app opens as a
+                // guest.
                 LaunchedEffect(Unit) {
-                    val saved = AuthSession.load(context)
-                    if (saved == null) {
-                        authState = AuthState.Guest
+                    val user = withContext(Dispatchers.IO) {
+                        FlexAuth.getCurrentUser()
+                    }
+                    authState = if (user != null) {
+                        AuthState.LoggedIn(user)
                     } else {
-                        val restored = withContext(Dispatchers.IO) {
-                            restoreSession(saved)
-                        }
-                        if (restored != null) {
-                            val (user, access, refresh) = restored
-                            if (access != saved.accessToken || refresh != saved.refreshToken) {
-                                AuthSession.save(context, user, access, refresh)
-                            }
-                            authState = AuthState.LoggedIn(user, access)
-                        } else {
-                            AuthSession.clear(context)
-                            authState = AuthState.Guest
-                        }
+                        AuthState.Guest
                     }
                 }
 
                 val loggedIn = authState is AuthState.LoggedIn
-                val handleAuthSuccess: (FlexUser, String, String) -> Unit = { user, access, refresh ->
-                    AuthSession.save(context, user, access, refresh)
-                    authState = AuthState.LoggedIn(user, access)
+                val handleAuthSuccess: (FlexUser) -> Unit = { user ->
+                    authState = AuthState.LoggedIn(user)
                 }
                 val handleProfileUpdated: (FlexUser) -> Unit = { updatedUser ->
-                    AuthSession.updateUser(context, updatedUser)
                     val current = authState as? AuthState.LoggedIn
                     if (current != null) {
-                        authState = AuthState.LoggedIn(updatedUser, current.accessToken)
+                        authState = AuthState.LoggedIn(updatedUser)
                     }
                 }
 
@@ -194,7 +179,7 @@ class MainActivity : ComponentActivity() {
                             onAuthSuccess = handleAuthSuccess,
                             onProfileUpdated = handleProfileUpdated,
                             onLogout = {
-                                AuthSession.clear(context)
+                                FlexAuth.signOut()
                                 authState = AuthState.Guest
                             }
                         )
@@ -391,7 +376,6 @@ private fun MainNav(
                 if (state != null) {
                     AccountScreen(
                         user = state.user,
-                        accessToken = state.accessToken,
                         onBack = { navController.popBackStack() },
                         onLogout = onLogout,
                         onProfileUpdated = onProfileUpdated,
@@ -423,7 +407,7 @@ private fun MainNav(
                 val state = authState as? AuthState.LoggedIn
                 PublicProfileScreen(
                     userId = userId,
-                    accessToken = state?.accessToken,
+                    loggedIn = state != null,
                     meId = state?.user?.id,
                     onBack = { navController.popBackStack() },
                     onOpenLink = openVideoInApp,
@@ -581,27 +565,3 @@ private fun MainNav(
     }
 }
 
-/**
- * Restores a saved Supabase session (blocking calls — run on Dispatchers.IO).
- * Returns the user plus the (possibly refreshed) access and refresh tokens,
- * or null when the session is gone and the user must log in again.
- * 1. If the access token is still valid, it is validated with /auth/v1/user.
- * 2. If it is expired (or rejected with 401), the saved refresh token is
- *    exchanged for fresh tokens — this is what keeps the login alive across
- *    app restarts after the 1-hour access token expires.
- */
-private suspend fun restoreSession(
-    saved: AuthSession.SavedSession
-): Triple<FlexUser, String, String>? {
-    if (!SupabaseAuth.isJwtExpired(saved.accessToken)) {
-        val user = SupabaseAuth.getUser(saved.accessToken)
-        if (user != null) {
-            return Triple(user, saved.accessToken, saved.refreshToken)
-        }
-    }
-    if (saved.refreshToken.isBlank()) return null
-    return when (val result = SupabaseAuth.refreshSession(saved.refreshToken)) {
-        is AuthResult.Success -> Triple(result.user, result.accessToken, result.refreshToken)
-        is AuthResult.Error -> null
-    }
-}

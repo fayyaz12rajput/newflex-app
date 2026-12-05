@@ -1,12 +1,8 @@
 package com.newflex.app.data
 
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -14,22 +10,24 @@ import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 /**
- * Public profiles — Supabase table `public.profiles` in the SAME project
- * as the app's auth (ptqabjgwahcomvvbftdk):
- *   user_id uuid primary key, name text, country text, bio text,
- *   avatar_url text, greeting text, updated_at timestamptz, plus
- *   youtube_url, facebook_url, instagram_url, tiktok_url, website_url,
- *   email text, last_seen timestamptz.
- * RLS: anyone can read; the owner can insert/update their own row.
+ * Public profiles — Cloud Firestore collection `profiles` in the
+ * "New Flex" Firebase project (new-flex-98d76), document id =
+ * Firebase Auth uid. Fields:
+ *   user_id, name, country, bio, avatar_url, greeting,
+ *   updated_at, youtube_url, facebook_url, instagram_url,
+ *   tiktok_url, website_url.
+ * (The old table also had legacy email/last_seen columns, which
+ * the app never wrote or showed — they are not in the Firestore
+ * doc. Phone lives in the private `private_profiles` collection,
+ * readable only by the owner — never public.)
+ * Rules (firestore.rules): anyone can read; only the owner can
+ * create/update their own doc.
  *
  * A public profile NEVER shows phone or email on the profile PAGE —
- * those stay visible only to the owner on their own profile. The
- * `email` and `last_seen` columns are legacy chat/presence fields:
- * chat and its Online/Offline presence were removed in v1.3 patch
- * (12), so the app no longer reads or writes them.
+ * those stay visible only to the owner on their own profile.
  * Social links live in the youtube_url, facebook_url, instagram_url,
- * tiktok_url and website_url columns (added by
- * supabase/profiles-social-columns.sql) and are written on every save.
+ * tiktok_url and website_url fields; the UI hides the social row
+ * when all of them are blank.
  *
  * The app writes/updates the public row whenever the user saves their
  * profile. Users who never re-save have no public row — their public
@@ -37,33 +35,42 @@ import java.util.concurrent.TimeUnit
  * "profile not set up yet" note.
  */
 
-@Serializable
 data class PublicProfileRow(
-    @SerialName("user_id") val userId: String = "",
+    val userId: String = "",
     val name: String = "",
     val country: String = "",
     val bio: String = "",
-    @SerialName("avatar_url") val avatarUrl: String = "",
+    val avatarUrl: String = "",
     val greeting: String = "",
-    @SerialName("updated_at") val updatedAt: String = "",
-    // Social links — columns of public.profiles (see
-    // supabase/profiles-social-columns.sql); the UI hides the social row
-    // when all of them are blank.
-    @SerialName("youtube_url") val youtubeUrl: String = "",
-    @SerialName("facebook_url") val facebookUrl: String = "",
-    @SerialName("instagram_url") val instagramUrl: String = "",
-    @SerialName("tiktok_url") val tiktokUrl: String = "",
-    @SerialName("website_url") val websiteUrl: String = "",
-    // Legacy chat field: the owner's Gmail. Chat was removed in
-    // v1.3 patch (12), so the app no longer writes or shows it.
-    // Never rendered on the public profile page. Blank when the
-    // column (or the value) is missing.
-    val email: String = "",
-    // Legacy presence field: last time the app was in the foreground.
-    // Chat presence was removed in v1.3 patch (12); the app no
-    // longer writes or reads it.
-    @SerialName("last_seen") val lastSeen: String? = null
-)
+    val updatedAt: String = "",
+    // Social links — fields of the Firestore profiles doc; the UI
+    // hides the social row when all of them are blank.
+    val youtubeUrl: String = "",
+    val facebookUrl: String = "",
+    val instagramUrl: String = "",
+    val tiktokUrl: String = "",
+    val websiteUrl: String = ""
+) {
+    companion object {
+        fun fromMap(data: Map<String, Any?>): PublicProfileRow {
+            fun s(key: String): String = (data[key] as? String) ?: ""
+            return PublicProfileRow(
+                userId = s("user_id"),
+                name = s("name"),
+                country = s("country"),
+                bio = s("bio"),
+                avatarUrl = s("avatar_url"),
+                greeting = s("greeting"),
+                updatedAt = s("updated_at"),
+                youtubeUrl = s("youtube_url"),
+                facebookUrl = s("facebook_url"),
+                instagramUrl = s("instagram_url"),
+                tiktokUrl = s("tiktok_url"),
+                websiteUrl = s("website_url")
+            )
+        }
+    }
+}
 
 /** A public profile as the UI sees it. */
 data class PublicProfile(
@@ -84,20 +91,7 @@ data class PublicProfile(
 )
 
 object ProfilesApi {
-    private val json = Json { ignoreUnknownKeys = true }
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
-
-    private val jsonMedia = "application/json".toMediaType()
-
-    private fun request(accessToken: String, url: String): Request.Builder =
-        Request.Builder()
-            .url(url)
-            .addHeader("apikey", SupabaseAuth.anonKey)
-            .addHeader("Authorization", "Bearer ${accessToken.ifBlank { SupabaseAuth.anonKey }}")
-            .addHeader("Content-Type", "application/json")
+    private val db: FirebaseFirestore get() = FirebaseFirestore.getInstance()
 
     private fun nowIso(): String {
         val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
@@ -117,21 +111,14 @@ object ProfilesApi {
     )
 
     /** One public profile, or null when the user never saved one. */
-    fun getPublicProfile(accessToken: String, userId: String): PublicProfile? {
-        val url = "${SupabaseAuth.restBaseUrl}/rest/v1/profiles" +
-            "?user_id=eq.$userId&select=*&limit=1"
+    fun getPublicProfile(userId: String): PublicProfile? {
         return try {
-            client.newCall(request(accessToken, url).get().build())
-                .execute().use { response ->
-                    if (!response.isSuccessful) return null
-                    val body = response.body?.string() ?: ""
-                    val rows = try {
-                        json.decodeFromString<List<PublicProfileRow>>(body)
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                    rows.firstOrNull()?.toPublicProfile()
-                }
+            val doc = Tasks.await(
+                db.collection("profiles").document(userId).get(),
+                30, TimeUnit.SECONDS
+            )
+            val data = doc?.data ?: return null
+            PublicProfileRow.fromMap(data).toPublicProfile()
         } catch (_: Exception) {
             null
         }
@@ -142,31 +129,30 @@ object ProfilesApi {
      * social links. Best effort — returns false on failure; the profile
      * save in the app does not depend on it.
      */
-    fun upsertPublicProfile(accessToken: String, profile: PublicProfile): Boolean {
-        val payload = "{\"user_id\":\"${profile.userId}\"," +
-            "\"name\":\"${clean(profile.name)}\"," +
-            "\"country\":\"${clean(profile.country)}\"," +
-            "\"bio\":\"${clean(profile.bio)}\"," +
-            "\"avatar_url\":\"${clean(profile.avatarUrl)}\"," +
-            "\"greeting\":\"${clean(profile.greeting)}\"," +
-            "\"youtube_url\":\"${clean(profile.youtubeUrl)}\"," +
-            "\"facebook_url\":\"${clean(profile.facebookUrl)}\"," +
-            "\"instagram_url\":\"${clean(profile.instagramUrl)}\"," +
-            "\"tiktok_url\":\"${clean(profile.tiktokUrl)}\"," +
-            "\"website_url\":\"${clean(profile.websiteUrl)}\"," +
-            "\"updated_at\":\"${nowIso()}\"}"
-        val url = "${SupabaseAuth.restBaseUrl}/rest/v1/profiles" +
-            "?on_conflict=user_id"
+    fun upsertPublicProfile(profile: PublicProfile): Boolean {
+        val fields = hashMapOf<String, Any>(
+            "user_id" to profile.userId,
+            "name" to clean(profile.name),
+            "country" to clean(profile.country),
+            "bio" to clean(profile.bio),
+            "avatar_url" to clean(profile.avatarUrl),
+            "greeting" to clean(profile.greeting),
+            "youtube_url" to clean(profile.youtubeUrl),
+            "facebook_url" to clean(profile.facebookUrl),
+            "instagram_url" to clean(profile.instagramUrl),
+            "tiktok_url" to clean(profile.tiktokUrl),
+            "website_url" to clean(profile.websiteUrl),
+            "updated_at" to nowIso()
+        )
         return try {
-            client.newCall(
-                request(accessToken, url)
-                    .addHeader("Prefer", "resolution=merge-duplicates,return=representation")
-                    .post(payload.toRequestBody(jsonMedia))
-                    .build()
-            ).execute().use { response -> response.isSuccessful }
+            Tasks.await(
+                db.collection("profiles").document(profile.userId)
+                    .set(fields, SetOptions.merge()),
+                30, TimeUnit.SECONDS
+            )
+            true
         } catch (_: Exception) {
             false
         }
     }
-
 }

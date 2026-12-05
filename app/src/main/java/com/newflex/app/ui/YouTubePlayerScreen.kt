@@ -169,8 +169,8 @@ private class PlayerFullscreenHandle {
  * were deliberately ignored, the iframe's load was never confirmed,
  * and there was no timeout. A failed or hung iframe (youtube.com
  * unreachable / stalled on the phone's network — the same network
- * that cannot even reach supabase.co) therefore renders as a silent
- * black box with no error and no way to tell. Patch 26 closes that
+ * that cannot reach the old backend either) therefore renders as a
+ * silent black box with no error and no way to tell. Patch 26 closes that
  * blind spot: the host page reports the iframe's onload/onerror back
  * through document.title (our own host page's script only — still
  * no YouTube IFrame API, no YT.Player, no enablejsapi), subframe

@@ -219,7 +219,7 @@ class NewFlexViewModel : ViewModel() {
 
     /**
      * Resolves the official free full movie for one TMDB movie (shared
-     * Supabase cache + YouTube search, see YouTubeApi.findFullMovie).
+     * Firestore cache + YouTube search, see YouTubeApi.findFullMovie).
      * Movies only; the result is per-title and cached in memory so
      * re-opening the same detail never resolves twice.
      */
