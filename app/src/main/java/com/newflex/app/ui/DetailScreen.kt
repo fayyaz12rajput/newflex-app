@@ -194,6 +194,14 @@ fun DetailScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                 }
+                // Ad 1 of 2 in the page body (patch 30b): moved up
+                // here, right under the player, so it is visible
+                // without scrolling — the old spot (after Photos)
+                // was so far down the page that the detail screen
+                // looked ad-free. Banner ads live inside the body,
+                // scrolling with the content — never in the header
+                // or footer.
+                BannerAd(modifier = Modifier.padding(vertical = 8.dp))
                 Text(
                     text = item.title,
                     color = NewFlexWhite,
@@ -459,11 +467,6 @@ fun DetailScreen(
                         }
                     }
                 }
-                // Ad 1 of 2 in the page body (patch 18): banner ads
-                // live inside the body, scrolling with the content —
-                // never in the header or footer.
-                Spacer(modifier = Modifier.height(20.dp))
-                BannerAd(modifier = Modifier.padding(vertical = 8.dp))
                 // All videos (not only the trailer), each playable in-app.
                 if (detail.videos.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(20.dp))
