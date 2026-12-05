@@ -169,12 +169,17 @@ fun DetailScreen(
                     ?: if (playingKind == "trailer" || playingKind == "full") playingKey else null
                 val banner = item.backdropUrl ?: item.posterUrl
                 if (bannerKey != null) {
+                    // No .clip() on the player (patch 24): a rounded
+                    // clip puts the WebView inside a Compose graphics
+                    // layer, and Chromium's video surface cannot be
+                    // composited out of that layer on this phone — it
+                    // is one more way the picture goes black while
+                    // the audio plays. The player is a black 16:9
+                    // box already; square corners cost nothing.
                     InlineYouTubePlayer(
                         videoKey = bannerKey,
                         appTitle = item.title,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                 } else if (banner != null) {
