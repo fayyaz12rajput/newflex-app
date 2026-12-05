@@ -1,9 +1,7 @@
 package com.newflex.app.ui
 
 import android.app.Activity
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +16,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,9 +26,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -68,8 +67,7 @@ fun BrowseScreen(
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
-                onItemClick = onItemClick,
-                onRetry = { viewModel.loadMovies() }
+                onItemClick = onItemClick
             )
         }
         BrowseTab.TV -> {
@@ -82,7 +80,6 @@ fun BrowseScreen(
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
                 onItemClick = onItemClick,
-                onRetry = { viewModel.loadTv() },
                 footer = {
                     PersonCircleRow(
                         title = "Top TV Stars",
@@ -110,7 +107,6 @@ private fun BrowseContent(
     tmdbConfigured: Boolean,
     sections: List<Pair<String, List<ReleaseItem>>>,
     onItemClick: (ReleaseItem) -> Unit,
-    onRetry: () -> Unit = {},
     footer: (@Composable () -> Unit)? = null
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -151,21 +147,14 @@ private fun BrowseContent(
             item { footer() }
         }
         if (!loading && tmdbConfigured && sections.all { it.second.isEmpty() }) {
-            // Patch 33 — a failed load says so, with a Retry button,
-            // instead of a bare "nothing here" line nobody can act on.
-            item {
-                LoadErrorCard(
-                    message = "Couldn't load. Check your connection and tap Retry.",
-                    onRetry = onRetry
-                )
-            }
+            item { EmptyState("Nothing here yet. Check your connection and try again.") }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
 
 @Composable
-fun SongRow(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) {
+fun SongRow(item: ReleaseItem, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -173,36 +162,17 @@ fun SongRow(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) 
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Patch 32 — audio only: a pause badge on the thumbnail shows
-        // this song is playing; the row never becomes a player.
-        Box(modifier = Modifier.size(56.dp)) {
-            Card(
+        Card(
+            modifier = Modifier.size(56.dp),
+            shape = RoundedCornerShape(8.dp),
+            colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+        ) {
+            AsyncImage(
+                model = item.posterUrl,
+                contentDescription = item.title,
                 modifier = Modifier.size(56.dp),
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
-            ) {
-                AsyncImage(
-                    model = item.posterUrl,
-                    contentDescription = item.title,
-                    modifier = Modifier.size(56.dp),
-                    contentScale = ContentScale.Crop
-                )
-            }
-            if (isPlaying) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Pause,
-                        contentDescription = "Playing",
-                        tint = NewFlexWhite,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
+                contentScale = ContentScale.Crop
+            )
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -251,6 +221,7 @@ fun TrailersScreen(
 ) {
     val trailers by viewModel.trailers.collectAsState()
     val activity = LocalContext.current as? Activity
+    var playingKey by remember { mutableStateOf<String?>(null) }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         if (!viewModel.tmdbConfigured) {
             item { ApiKeyNoticeCard() }
@@ -262,7 +233,16 @@ fun TrailersScreen(
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                 TrailerCard(
                     item = trailer,
-                    onClick = { openVideoOnYouTube(activity, trailer.youtubeKey) }
+                    onClick = {
+                        if (playingKey == trailer.youtubeKey) {
+                            playingKey = null
+                        } else {
+                            playInlineWithRewarded(activity) {
+                                playingKey = trailer.youtubeKey
+                            }
+                        }
+                    },
+                    isPlaying = trailer.youtubeKey == playingKey
                 )
             }
             // Two banner ads inside the page body (patch 18): one

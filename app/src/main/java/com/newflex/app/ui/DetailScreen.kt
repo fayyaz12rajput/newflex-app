@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
@@ -31,11 +30,13 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -89,15 +90,16 @@ fun DetailScreen(
         }
     }
 
-    // Patch 32 — no in-app player anywhere: videos open in YouTube's
-    // own player inside the app (Chrome Custom Tab) after the
-    // pre-video ad, and songs play audio-only (no player UI). The
-    // audio state is shared (SongAudioPlayer) so every screen shows
-    // the same song as playing.
-    val audioPlayingKey by SongAudioPlayer.currentKey.collectAsState()
+    // Inline player state: the tapped video plays right here in the
+    // detail screen (banner for the trailer / full movie / music,
+    // in place in the Videos rows) — no separate player screen, no
+    // navigation away. Ads stay on: trailers/videos are gated by the
+    // throttled rewarded ad, music by the throttled interstitial.
+    var playingKey by remember { mutableStateOf<String?>(null) }
+    var playingKind by remember { mutableStateOf("") }
 
-    // Music songs/albums play audio-only from the Play Audio button
-    // below the banner — the song's own video id comes from the detail item.
+    // Music songs/albums open directly on this screen and autoplay in
+    // the banner — the song's own video id comes from the detail item.
     val musicKey = if (kind == ReleaseKind.MUSIC_SONG || kind == ReleaseKind.MUSIC_ALBUM) {
         detail.item?.youtubeKey
     } else {
@@ -158,13 +160,29 @@ fun DetailScreen(
             if (item != null) {
                 item {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
-                // Patch 32 — the banner is just the poster/backdrop
-                // image now; nothing plays here. A trailer or the
-                // full movie opens in YouTube's own player inside
-                // the app (Custom Tab) from its button below, and a
-                // song plays audio-only from its Play Audio button.
+                // The banner becomes the player, in place: a music song
+                // autoplays here as soon as the detail loads; a trailer
+                // or full movie plays here once its button is tapped.
+                // The player is YouTube-watch style: video on top, its
+                // title / channel / views below — no other text.
+                val bannerKey = musicKey
+                    ?: if (playingKind == "trailer" || playingKind == "full") playingKey else null
                 val banner = item.backdropUrl ?: item.posterUrl
-                if (banner != null) {
+                if (bannerKey != null) {
+                    // No .clip() on the player (patch 24): a rounded
+                    // clip puts the WebView inside a Compose graphics
+                    // layer, and Chromium's video surface cannot be
+                    // composited out of that layer on this phone — it
+                    // is one more way the picture goes black while
+                    // the audio plays. The player is a black 16:9
+                    // box already; square corners cost nothing.
+                    InlineYouTubePlayer(
+                        videoKey = bannerKey,
+                        appTitle = item.title,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                } else if (banner != null) {
                     AsyncImage(
                         model = banner,
                         contentDescription = item.title,
@@ -176,29 +194,8 @@ fun DetailScreen(
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                 }
-                // Music detail: the song plays audio-only — tap to
-                // play, tap again to stop. No player UI anywhere.
-                if (musicKey != null) {
-                    Button(
-                        onClick = { SongAudioPlayer.toggle(musicKey) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-                    ) {
-                        Icon(
-                            imageVector = if (audioPlayingKey == musicKey) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = NewFlexWhite
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (audioPlayingKey == musicKey) "Pause" else "Play Audio",
-                            color = NewFlexWhite
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
                 // Ad 1 of 2 in the page body (patch 30b): moved up
-                // here, right under the banner, so it is visible
+                // here, right under the player, so it is visible
                 // without scrolling — the old spot (after Photos)
                 // was so far down the page that the detail screen
                 // looked ad-free. Banner ads live inside the body,
@@ -292,7 +289,15 @@ fun DetailScreen(
                     Button(
                         onClick = {
                             detail.trailer?.let { trailer ->
-                                openVideoOnYouTube(activity, trailer.youtubeKey)
+                                if (playingKey == trailer.youtubeKey && playingKind == "trailer") {
+                                    playingKey = null
+                                    playingKind = ""
+                                } else {
+                                    playInlineWithRewarded(activity) {
+                                        playingKey = trailer.youtubeKey
+                                        playingKind = "trailer"
+                                    }
+                                }
                             }
                         },
                         modifier = Modifier.fillMaxWidth(),
@@ -312,9 +317,8 @@ fun DetailScreen(
                 // YouTube. Nothing shows while resolving or when there is
                 // none — no dead links, nothing fabricated. Most big new
                 // releases are paid rentals on YouTube, so for those this
-                // button simply never appears. Opens in YouTube's own
-                // player inside the app (Custom Tab) — stream only,
-                // no download, no re-hosting.
+                // button simply never appears. Plays in-app (stream only,
+                // no download, no re-hosting).
                 if (kind == ReleaseKind.MOVIE) {
                     val found = fullMovie as? FullMovieResult.Found
                     if (found != null) {
@@ -328,7 +332,13 @@ fun DetailScreen(
                         Spacer(modifier = Modifier.height(12.dp))
                         Button(
                             onClick = {
-                                openVideoOnYouTube(activity, found.youtubeKey)
+                                if (playingKey == found.youtubeKey && playingKind == "full") {
+                                    playingKey = null
+                                    playingKind = ""
+                                } else {
+                                    playingKey = found.youtubeKey
+                                    playingKind = "full"
+                                }
                             },
                             modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = NewFlexRed)
@@ -457,10 +467,7 @@ fun DetailScreen(
                         }
                     }
                 }
-                // All videos (official trailers only, max 5 — patch 31).
-                // Each row opens its video in YouTube's own player
-                // inside the app (Custom Tab) after the pre-video ad;
-                // the "Watch on YouTube" option sits below every row.
+                // All videos (not only the trailer), each playable in-app.
                 if (detail.videos.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(
@@ -471,54 +478,56 @@ fun DetailScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     detail.videos.forEach { video ->
-                        Column(modifier = Modifier.fillMaxWidth()) {
+                        if (playingKey == video.key && playingKind == "video") {
+                            InlineYouTubePlayer(
+                                videoKey = video.key,
+                                appTitle = video.name,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp)
+                            )
+                        } else {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { openVideoOnYouTube(activity, video.key) }
+                                    .clickable {
+                                        playInlineWithRewarded(activity) {
+                                            playingKey = video.key
+                                            playingKind = "video"
+                                        }
+                                    }
                                     .padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Card(
-                                    shape = CircleShape,
-                                    colors = CardDefaults.cardColors(containerColor = NewFlexViolet)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = null,
-                                        tint = NewFlexWhite,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .padding(6.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = video.name,
-                                        color = NewFlexWhite,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = video.type,
-                                        color = NewFlexMuted,
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                            TextButton(
-                                onClick = { openVideoOnYouTube(activity, video.key) },
-                                modifier = Modifier.padding(horizontal = 4.dp)
+                            Card(
+                                shape = CircleShape,
+                                colors = CardDefaults.cardColors(containerColor = NewFlexViolet)
                             ) {
-                                Text(
-                                    text = "Watch on YouTube",
-                                    color = NewFlexCyan,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                Icon(
+                                    imageVector = Icons.Filled.PlayArrow,
+                                    contentDescription = null,
+                                    tint = NewFlexWhite,
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .padding(6.dp)
                                 )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = video.name,
+                                    color = NewFlexWhite,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = video.type,
+                                    color = NewFlexMuted,
+                                    fontSize = 12.sp
+                                )
+                            }
                             }
                         }
                     }
@@ -526,8 +535,8 @@ fun DetailScreen(
                 // Ad 2 of 2 in the page body (patch 18).
                 Spacer(modifier = Modifier.height(20.dp))
                 BannerAd(modifier = Modifier.padding(vertical = 8.dp))
-                // Music items play audio-only from the Play Audio button
-                // above — there is no "Open in Apple Music" button.
+                // Music items play in the banner above (autoplay) — there
+                // is no "Open in Apple Music" button.
                 if (detail.providers.isNotEmpty()) {
                     Spacer(modifier = Modifier.height(20.dp))
                     Text(

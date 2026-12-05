@@ -1,5 +1,6 @@
 package com.newflex.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,10 +54,10 @@ import kotlinx.coroutines.withContext
  * A YouTube channel's page, inside the app: the channel's photo, name,
  * subscriber count and description on top, then ALL of the channel's
  * videos, songs and audios (its uploads playlist, newest first).
- * Tapping one plays its audio only (patch 32) — no player UI, tap
- * again to stop — never the YouTube app or a browser. Data:
- * channels.list (1 unit) + playlistItems.list (1 unit); playback
- * itself needs no API key.
+ * Tapping one plays it inline, right there in the list, with the same
+ * autoplay player as everywhere else — never the YouTube app or a
+ * browser. Data: channels.list (1 unit) + playlistItems.list (1 unit);
+ * playback itself needs no API key.
  */
 @Composable
 fun ChannelScreen(channelId: String, onBack: () -> Unit) {
@@ -65,13 +66,18 @@ fun ChannelScreen(channelId: String, onBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableStateOf(0) }
-    // Patch 32 — channel uploads are songs: tapping one plays its
-    // audio only (no player UI); tapping it again stops it.
-    val playingKey by SongAudioPlayer.currentKey.collectAsState()
+    var playingKey by remember { mutableStateOf<String?>(null) }
+    val activity = LocalContext.current as? Activity
+
+    // Tap a video/song to play it inline, right there in the list.
     val togglePlay: (ReleaseItem) -> Unit = { item ->
         val key = item.youtubeKey
         if (!key.isNullOrBlank()) {
-            SongAudioPlayer.toggle(key)
+            if (playingKey == key) {
+                playingKey = null
+            } else {
+                playInlineWithInterstitial(activity) { playingKey = key }
+            }
         }
     }
 
@@ -270,14 +276,20 @@ private fun formatSubscribers(raw: String?): String {
     }
 }
 
-/** One channel video/song row (audio-only when playing — patch 32). */
+/** One channel video/song: a row normally, the inline player when playing. */
 @Composable
 private fun ChannelVideoItem(
     item: ReleaseItem,
     isPlaying: Boolean,
     onToggle: () -> Unit
 ) {
-    // Patch 32 — audio only: the row stays a row; the playing state
-    // shows on the row itself (pause badge on the thumbnail).
-    SongRow(item = item, onClick = onToggle, isPlaying = isPlaying)
+    if (isPlaying) {
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey ?: "",
+            appTitle = item.title,
+            modifier = Modifier.fillMaxWidth()
+        )
+    } else {
+        SongRow(item = item, onClick = onToggle)
+    }
 }

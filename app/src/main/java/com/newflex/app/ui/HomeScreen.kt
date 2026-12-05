@@ -16,6 +16,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -44,7 +47,6 @@ fun HomeScreen(
 ) {
     val loading by viewModel.homeLoading.collectAsState()
     val homeCoreReady by viewModel.homeCoreReady.collectAsState()
-    val homeError by viewModel.homeError.collectAsState()
     val trendingMovies by viewModel.trendingMovies.collectAsState()
     val nowPlaying by viewModel.nowPlaying.collectAsState()
     val upcoming by viewModel.upcoming.collectAsState()
@@ -56,16 +58,11 @@ fun HomeScreen(
     val topPeople by viewModel.topPeople.collectAsState()
     val tmdbConfigured = viewModel.tmdbConfigured
 
-    // Patch 32 — no in-app player: a tapped trailer opens in
-    // YouTube's own player inside the app (Custom Tab) after the
-    // pre-video ad; a tapped song plays audio-only.
+    // Inline players: a tapped trailer / song plays right there, in
+    // place — the card itself becomes the player (autoplay).
     val activity = LocalContext.current as? Activity
-    val musicPlayingKey by SongAudioPlayer.currentKey.collectAsState()
-
-    // Patch 33 — "TMDB_API_KEY_MISSING" is a setup notice, not a load
-    // failure: the ApiKeyNoticeCard below covers it, so it never
-    // reaches the error card as raw text.
-    val loadError = homeError?.takeIf { it != "TMDB_API_KEY_MISSING" }
+    var trailerPlayingKey by remember { mutableStateOf<String?>(null) }
+    var musicPlayingKey by remember { mutableStateOf<String?>(null) }
 
     // Home only paints once the whole core set (trending movies, TV,
     // trailers, new music) is ready — before that it is just the
@@ -74,23 +71,6 @@ fun HomeScreen(
     // opening the app showed a random music video instead of the
     // home page (patch 25).
     if (!homeCoreReady) {
-        if (loadError != null) {
-            // Patch 33 — a finished-but-failed load shows the error
-            // card with Retry instead of spinning forever.
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(vertical = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                LoadErrorCard(
-                    message = loadError,
-                    onRetry = { viewModel.loadHome() }
-                )
-            }
-            return
-        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -111,17 +91,6 @@ fun HomeScreen(
         // tagline, no refresh icon in a header row.
         if (!tmdbConfigured) {
             item { ApiKeyNoticeCard() }
-        }
-
-        // Patch 33 — a failed load says so, with a Retry button,
-        // instead of leaving a black page.
-        if (loadError != null) {
-            item {
-                LoadErrorCard(
-                    message = loadError,
-                    onRetry = { viewModel.loadHome() }
-                )
-            }
         }
 
         if (loading && trendingMovies.isEmpty() && newAlbums.isEmpty()) {
@@ -208,8 +177,15 @@ fun HomeScreen(
                             TrailerCard(
                                 item = trailer,
                                 onClick = {
-                                    openVideoOnYouTube(activity, trailer.youtubeKey)
-                                }
+                                    if (trailerPlayingKey == trailer.youtubeKey) {
+                                        trailerPlayingKey = null
+                                    } else {
+                                        playInlineWithRewarded(activity) {
+                                            trailerPlayingKey = trailer.youtubeKey
+                                        }
+                                    }
+                                },
+                                isPlaying = trailer.youtubeKey == trailerPlayingKey
                             )
                         }
                     }
@@ -245,8 +221,10 @@ fun HomeScreen(
                         val key = item.youtubeKey
                         if (key.isNullOrBlank()) {
                             onItemClick(item)
+                        } else if (musicPlayingKey == key) {
+                            musicPlayingKey = null
                         } else {
-                            SongAudioPlayer.toggle(key)
+                            playInlineWithInterstitial(activity) { musicPlayingKey = key }
                         }
                     }
                 )

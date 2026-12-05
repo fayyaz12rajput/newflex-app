@@ -67,20 +67,6 @@ object YouTubeApi {
         .readTimeout(20, TimeUnit.SECONDS)
         .build()
 
-    /** Last network failure recorded by [get] (patch 33) — an
-     *  exception name ("UnknownHostException", "SocketTimeoutException")
-     *  or "HTTP <code>". Null when the last calls succeeded. The
-     *  ViewModel reads it to explain a failed load instead of
-     *  showing a blank page. */
-    @Volatile
-    var lastFailure: String? = null
-        private set
-
-    /** Clear [lastFailure] at the start of a fresh load. */
-    fun clearFailures() {
-        lastFailure = null
-    }
-
     private var appContext: Context? = null
 
     /** Call once from MainActivity so results can be cached on disk. */
@@ -697,17 +683,9 @@ object YouTubeApi {
                 .build()
             val request = Request.Builder().url(url).get().build()
             client.newCall(request).execute().use { response ->
-                if (response.isSuccessful) response.body?.string()
-                else {
-                    // Patch 33 — record the failure instead of
-                    // silently returning null: a non-2xx is data
-                    // the error message needs.
-                    lastFailure = "HTTP ${response.code}"
-                    null
-                }
+                if (response.isSuccessful) response.body?.string() else null
             }
-        } catch (e: Exception) {
-            lastFailure = e.javaClass.simpleName
+        } catch (_: Exception) {
             null
         }
     }

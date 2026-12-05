@@ -12,8 +12,7 @@ import com.newflex.app.ui.theme.NewFlexNavy
  * YouTube videos play without any YouTube login, just like opening them in
  * Chrome, and the back button returns to the app.
  * Returns false when no Custom Tabs browser is available, so the caller can
- * tell the user instead of opening anything else (patch 32: no WebView
- * player fallback — videos only ever open here).
+ * fall back to the in-app WebView player instead.
  */
 fun openInCustomTab(context: Context, url: String): Boolean {
     return try {

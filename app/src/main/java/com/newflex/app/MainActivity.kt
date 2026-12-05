@@ -66,7 +66,6 @@ import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
 import com.newflex.app.data.ReleaseNotifications
 import com.newflex.app.ui.AccountScreen
-import com.newflex.app.ui.AudioPlayerHost
 import com.newflex.app.ui.AdsManager
 import com.newflex.app.ui.AuthScreen
 import com.newflex.app.ui.BrowseScreen
@@ -81,7 +80,6 @@ import com.newflex.app.ui.NotificationsScreen
 import com.newflex.app.ui.PersonScreen
 import com.newflex.app.ui.PublicProfileScreen
 import com.newflex.app.ui.SearchScreen
-import com.newflex.app.ui.SongAudioPlayer
 import com.newflex.app.ui.TrailersScreen
 import com.newflex.app.ui.openInCustomTab
 import com.newflex.app.ui.theme.NewFlexCyan
@@ -208,8 +206,6 @@ class MainActivity : ComponentActivity() {
                             onProfileUpdated = handleProfileUpdated,
                             onLogout = {
                                 FlexAuth.signOut()
-                                // Patch 32 — stop any song audio on logout.
-                                SongAudioPlayer.stop()
                                 authState = AuthState.Guest
                             }
                         )
@@ -240,11 +236,10 @@ private fun MainNav(
     val todayCount by viewModel.todayCount.collectAsState()
     val loggedInUser = (authState as? AuthState.LoggedIn)?.user
 
-    // Interstitial before opening a detail (every 5th open, patch 32).
-    // If no ad is ready yet, the action happens immediately. Videos
-    // open in YouTube's own player inside the app (Custom Tab) after
-    // the pre-video ad; songs play audio-only. There is no in-app
-    // player and no separate player screen.
+    // Interstitial before opening a detail. If no ad is ready yet, the
+    // action happens immediately. Videos play inline where they are
+    // tapped (trailers in the detail screen, songs in the music lists
+    // and in the detail banner) — there is no separate player screen.
     val openDetail: (ReleaseItem) -> Unit = { item ->
         AdsManager.showInterstitial(activity) {
             navController.navigate("detail/${item.kind.name}/${item.id}")
@@ -252,8 +247,7 @@ private fun MainNav(
     }
     // Any other link (website pages, social profiles) opens in Chrome
     // Custom Tabs, falling back to the in-app WebView. YouTube videos
-    // never reach here — they open in a Custom Tab via
-    // openVideoOnYouTube (patch 32) and never fall back to a WebView.
+    // never reach here — they play inline where they are tapped.
     val openVideoInApp: (String) -> Unit = { videoUrl ->
         val opened = openInCustomTab(activity, videoUrl)
         if (!opened) {
@@ -388,12 +382,11 @@ private fun MainNav(
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            NavHost(
-                navController = navController,
-                startDestination = startDestination,
-                modifier = Modifier.fillMaxSize()
-            ) {
+        NavHost(
+            navController = navController,
+            startDestination = startDestination,
+            modifier = Modifier.padding(innerPadding)
+        ) {
             composable("auth") {
                 AuthScreen(
                     onAuthSuccess = onAuthSuccess,
@@ -595,12 +588,6 @@ private fun MainNav(
                 )
             }
         }
-        }
-        // Patch 32 — the audio-only song player: a 1dp hidden
-        // WebView that lives next to the nav graph, so a song
-        // keeps playing while the user moves between screens.
-        // No visible player UI anywhere.
-        AudioPlayerHost()
     }
 }
 
