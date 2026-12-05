@@ -1,6 +1,5 @@
 package com.newflex.app
 
-import android.app.Activity
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -58,8 +57,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import coil.compose.AsyncImage
 import com.google.android.gms.ads.MobileAds
-import com.newflex.app.data.AppUpdateInfo
-import com.newflex.app.data.AppUpdater
 import com.newflex.app.data.AuthResult
 import com.newflex.app.data.AuthSession
 import com.newflex.app.data.FlexUser
@@ -83,7 +80,6 @@ import com.newflex.app.ui.PersonScreen
 import com.newflex.app.ui.PublicProfileScreen
 import com.newflex.app.ui.SearchScreen
 import com.newflex.app.ui.TrailersScreen
-import com.newflex.app.ui.UpdateLockScreen
 import com.newflex.app.ui.openInCustomTab
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
@@ -109,9 +105,6 @@ private val BOTTOM_TABS = listOf(
     BottomTab("search", "Search", Icons.Filled.Search)
 )
 
-/** Website Download page — always serves the latest APK variant. */
-private const val SITE_DOWNLOAD_URL = "https://fayyaz12rajput.github.io/download.html"
-
 /** Routes that show the top bar (logo + search + account). */
 private val TOP_BAR_ROUTES = BOTTOM_TABS.map { it.route } + "trailers"
 
@@ -134,36 +127,14 @@ class MainActivity : ComponentActivity() {
         AdsManager.loadInterstitial(this)
         AdsManager.loadRewarded(this)
         // Daily ~9 AM release alerts (only notifies when the user enabled
-        // them in My Account) and the in-app update download receiver.
+        // them in My Account).
         ReleaseNotifications.schedule(this)
-        AppUpdater.registerDownloadReceiver(this)
-        AppUpdater.resumePendingInstall(this)
         // YouTube disk cache (music lists + quota guard live here).
         com.newflex.app.data.YouTubeApi.init(this)
         setContent {
             NewFlexTheme {
                 val context = LocalContext.current
-                val activity = context as ComponentActivity
                 var authState by remember { mutableStateOf<AuthState>(AuthState.Checking) }
-                var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
-                var updateBlocked by remember { mutableStateOf(false) }
-                // In-app update check, on every app start. When a newer
-                // GitHub release is found, Home shows a prominent dialog
-                // (and the Account screen keeps its update section).
-                LaunchedEffect(Unit) {
-                    val info = withContext(Dispatchers.IO) { AppUpdater.checkForUpdate() }
-                    if (info != null) updateInfo = info
-                }
-
-                val handleUpdateClick: () -> Unit = {
-                    val info = updateInfo
-                    if (info != null && !AppUpdater.startDownload(activity, info)) {
-                        // "Install unknown apps" is not allowed yet — the
-                        // settings page was opened; the banner explains it.
-                        updateBlocked = true
-                    }
-                }
-
                 // Restore the saved session. Supabase access tokens expire
                 // after 1 hour, so a stored token is validated first and
                 // refreshed with the saved refresh token when it is expired
@@ -204,24 +175,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Forced update: when a newer version was published more
-                // than 14 days ago and this build still hasn't updated,
-                // the old version LOCKS — the whole app is replaced by
-                // the lock screen, for logged-in users and guests alike.
-                // The only path out is the Download page in the in-app
-                // browser. The check is async, so the app opens normally
-                // until the result arrives; offline the check returns
-                // null and the app stays usable (never locks on a guess).
-                val isLocked = updateInfo?.let { AppUpdater.isPastGrace(it) } == true
+                // Updates come through Google Play (or the website's
+                // Download page in a browser) — the app never downloads
+                // or installs APKs itself (patch 22, Play Store setup).
                 when {
                     authState == AuthState.Checking -> {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center
                         ) { CircularProgressIndicator(color = NewFlexCyan) }
-                    }
-                    isLocked -> {
-                        UpdateLockBranch(info = updateInfo!!, activity = activity)
                     }
                     else -> key(authState) {
                         MainNav(
@@ -231,9 +193,6 @@ class MainActivity : ComponentActivity() {
                             authState = authState,
                             onAuthSuccess = handleAuthSuccess,
                             onProfileUpdated = handleProfileUpdated,
-                            updateInfo = updateInfo,
-                            updateBlocked = updateBlocked,
-                            onUpdateClick = handleUpdateClick,
                             onLogout = {
                                 AuthSession.clear(context)
                                 authState = AuthState.Guest
@@ -246,33 +205,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/**
- * The forced-update lock branch: the lock screen, with its one path out
- * — "Download New Version" opens the website's Download page in the
- * in-app browser, and tapping the APK there hands the download to the
- * app's own DownloadManager + FileProvider install flow, so the new
- * version installs automatically inside the app.
- */
-@Composable
-private fun UpdateLockBranch(info: AppUpdateInfo, activity: Activity) {
-    var showDownloadPage by remember { mutableStateOf(false) }
-    if (showDownloadPage) {
-        InAppBrowserScreen(
-            url = SITE_DOWNLOAD_URL,
-            title = "Download New Version",
-            onBack = { showDownloadPage = false },
-            onApkDownload = { url ->
-                AppUpdater.startDownloadFromUrl(activity, url, "New Flex ${info.version}")
-            }
-        )
-    } else {
-        UpdateLockScreen(
-            info = info,
-            onDownloadClick = { showDownloadPage = true }
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainNav(
@@ -282,9 +214,6 @@ private fun MainNav(
     authState: AuthState,
     onAuthSuccess: (FlexUser, String, String) -> Unit,
     onProfileUpdated: (FlexUser) -> Unit,
-    updateInfo: AppUpdateInfo?,
-    updateBlocked: Boolean,
-    onUpdateClick: () -> Unit,
     onLogout: () -> Unit
 ) {
     val activity = LocalContext.current as ComponentActivity
@@ -467,19 +396,10 @@ private fun MainNav(
                         onLogout = onLogout,
                         onProfileUpdated = onProfileUpdated,
                         onOpenLink = openVideoInApp,
-                        updateInfo = updateInfo,
-                        updateBlocked = updateBlocked,
-                        onUpdateClick = onUpdateClick,
                         onAccountDeleted = {
                             // The account is gone on the server — clear the
                             // local session and drop back to guest mode.
                             onLogout()
-                        },
-                        onDownloadNewVersionClick = {
-                            // "Download New Versions" in Settings: the
-                            // website Download page in the in-app browser;
-                            // the APK download auto-installs in-app.
-                            navController.navigate("webdl/${Uri.encode(SITE_DOWNLOAD_URL)}")
                         }
                     )
                 } else {
@@ -510,29 +430,6 @@ private fun MainNav(
                     onLoginClick = { navController.navigate("auth") }
                 )
             }
-            composable(
-                "webdl/{url}",
-                arguments = listOf(
-                    navArgument("url") { type = NavType.StringType }
-                )
-            ) { entry ->
-                // Website Download page in the in-app browser: tapping
-                // the APK hands the download to the app's own
-                // DownloadManager + FileProvider install flow, so the
-                // install prompt opens automatically — the user never
-                // leaves the app.
-                val link = entry.arguments?.getString("url")?.let {
-                    Uri.decode(it)
-                } ?: ""
-                InAppBrowserScreen(
-                    url = link,
-                    title = "Download New Version",
-                    onBack = { navController.popBackStack() },
-                    onApkDownload = { downloadUrl ->
-                        AppUpdater.startDownloadFromUrl(activity, downloadUrl, "New Flex update")
-                    }
-                )
-            }
             composable("notifications") {
                 NotificationsScreen(
                     viewModel = viewModel,
@@ -548,10 +445,7 @@ private fun MainNav(
                     onMoviesTab = { navController.navigate("movies") },
                     onTvTab = { navController.navigate("tv") },
                     onMusicTab = { navController.navigate("music") },
-                    onPersonClick = openPerson,
-                    updateInfo = updateInfo,
-                    updateBlocked = updateBlocked,
-                    onUpdateClick = onUpdateClick
+                    onPersonClick = openPerson
                 )
             }
             composable("movies") {
