@@ -197,7 +197,7 @@ private fun MainNav(
     startDestination: String,
     loggedIn: Boolean,
     authState: AuthState,
-    onAuthSuccess: (FlexUser, String, String) -> Unit,
+    onAuthSuccess: (FlexUser) -> Unit,
     onProfileUpdated: (FlexUser) -> Unit,
     onLogout: () -> Unit
 ) {
