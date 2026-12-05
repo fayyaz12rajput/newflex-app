@@ -1,6 +1,8 @@
 package com.newflex.app.ui
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -27,6 +29,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -132,6 +135,19 @@ private class PlayerFullscreenHandle {
  * could not load at all) — a video that fails inside the embed shows
  * YouTube's own message inside the player, and Retry reloads the
  * embed.
+ *
+ * Patch 24 — the picture was still black on the phone after patch 21
+ * (playsinline + hardware acceleration): sound played, the player box
+ * stayed blank — not even YouTube's own player chrome showed. Root
+ * cause: the WebView was forced into a hardware layer
+ * (setLayerType(LAYER_TYPE_HARDWARE)) since patch 17, and on this
+ * phone the WebView's whole visual output renders blank out of that
+ * off-screen layer while the audio pipeline keeps playing. The fix is
+ * to NOT force any layer type — the window is already
+ * hardware-accelerated (patch 21) — and to keep the player out of any
+ * Compose graphics-layer clip (DetailScreen banner). A "Watch on
+ * YouTube" button under the player opens the same video in real
+ * Chrome as a fallback, so the user is never stuck with sound only.
  */
 @Composable
 fun InlineYouTubePlayer(
@@ -203,8 +219,32 @@ fun InlineYouTubePlayer(
                             // A real browser view for video: allow mixed
                             // content (YouTube serves video over https,
                             // but its sub-resources must never be
-                            // blocked), hardware layer so video frames
-                            // actually render instead of a black box.
+                            // blocked).
+                            //
+                            // Patch 24 — NO forced layer type on this
+                            // WebView. Patch 17 set LAYER_TYPE_HARDWARE
+                            // here on the theory that a hardware layer
+                            // makes video frames render; it does the
+                            // opposite on this phone (TECNO SPARK 20):
+                            // the WebView is forced to render into an
+                            // off-screen hardware-layer texture, and
+                            // Chromium's video frames live on a separate
+                            // overlay surface that cannot be composited
+                            // out of that texture on this GPU — so the
+                            // whole player box renders blank/black
+                            // (not even YouTube's own player chrome
+                            // shows) while the audio keeps playing.
+                            // The window itself IS hardware-accelerated
+                            // (android:hardwareAccelerated="true" on the
+                            // application and MainActivity, patch 21,
+                            // verified in the shipped APK) — that is
+                            // the acceleration WebView video is designed
+                            // for, and the WebView must stay on the
+                            // window's normal rendering path so its
+                            // video surface composites. Fullscreen
+                            // always worked because the fullscreen
+                            // custom view is added to the decor view,
+                            // outside this WebView's layer.
                             settings.mixedContentMode =
                                 WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             settings.javaScriptCanOpenWindowsAutomatically = true
@@ -213,7 +253,10 @@ fun InlineYouTubePlayer(
                             settings.loadWithOverviewMode = true
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
                             settings.allowContentAccess = true
-                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                            // No setLayerType here (patch 24): the
+                            // WebView stays on the window's normal
+                            // hardware-accelerated rendering path — see
+                            // the note above.
                             // Lets the embed autoplay on tap (the tap is
                             // the user gesture, so it plays with sound).
                             settings.mediaPlaybackRequiresUserGesture = false
@@ -463,6 +506,34 @@ fun InlineYouTubePlayer(
                     }
                 }
             }
+        }
+        // Patch 24 — guaranteed-visible fallback: if the inline
+        // picture ever fails again on a phone, one tap opens the
+        // same video in real Chrome (Custom Tab), where the video
+        // always renders — the user is never stuck with sound and
+        // a black box. This is a deliberate user tap, not a
+        // navigation leak: the player itself never opens YouTube.
+        TextButton(
+            onClick = {
+                val url = youtubeWatchUrl(videoKey)
+                if (!openInCustomTab(context, url)) {
+                    try {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        )
+                    } catch (_: Exception) {
+                        // No browser at all — stay on the player.
+                    }
+                }
+            },
+            modifier = Modifier.padding(horizontal = 4.dp)
+        ) {
+            Text(
+                text = "Watch on YouTube",
+                color = NewFlexCyan,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }
