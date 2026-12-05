@@ -2,7 +2,6 @@ package com.newflex.app.ui
 
 import android.Manifest
 import android.app.Activity
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,7 +24,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.OpenInNew
@@ -90,7 +88,7 @@ private const val SITE_ABOUT_URL = "https://fayyaz12rajput.github.io/about.html"
 private const val SITE_PRIVACY_URL = "https://fayyaz12rajput.github.io/privacy-policy.html"
 
 /**
- * My Account — the user's public profile (photo, name, country, phone,
+ * My Account — the user's public profile (name, country, phone,
  * email, bio and social icons) as a VIEW, with an Edit button that
  * switches to edit mode and a Settings icon that opens the Settings
  * menu. The view shows ONLY the user's information — Change Password,
@@ -118,8 +116,6 @@ fun AccountScreen(
     var country by remember(user) { mutableStateOf(user.country) }
     var countryExpanded by remember { mutableStateOf(false) }
     var avatarUrl by remember(user) { mutableStateOf(user.avatarUrl) }
-    var pickedAvatarUri by remember { mutableStateOf<Uri?>(null) }
-    var uploadingAvatar by remember { mutableStateOf(false) }
     var youtube by remember(user) { mutableStateOf(user.youtubeUrl) }
     var facebook by remember(user) { mutableStateOf(user.facebookUrl) }
     var instagram by remember(user) { mutableStateOf(user.instagramUrl) }
@@ -136,40 +132,6 @@ fun AccountScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-
-    // Pick a photo from the gallery; it shows immediately and uploads
-    // to Firebase Storage in the background.
-    val avatarPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        pickedAvatarUri = uri
-        uploadingAvatar = true
-        scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                try {
-                    context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                } catch (_: Exception) {
-                    null
-                }
-            }
-            if (bytes == null) {
-                uploadingAvatar = false
-                error = "Could not read that photo. Please try another one."
-                return@launch
-            }
-            val url = withContext(Dispatchers.IO) {
-                FlexAuth.uploadAvatar(user.id, user.email, bytes)
-            }
-            uploadingAvatar = false
-            if (url == null) {
-                error = "Photo upload failed. Please check your connection and try again."
-            } else {
-                avatarUrl = url
-                info = "Photo uploaded. Tap Save Profile to keep it."
-            }
-        }
-    }
 
     // Android 13+ notification permission, asked when the user turns the
     // release alerts on.
@@ -220,10 +182,6 @@ fun AccountScreen(
     fun doSaveProfile() {
         error = null
         info = null
-        if (country.isBlank()) {
-            error = "Please select your country."
-            return
-        }
         busy = true
         scope.launch {
             val saveError = withContext(Dispatchers.IO) {
@@ -441,7 +399,7 @@ fun AccountScreen(
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     // Circular profile photo, or initials when none is set.
-                    val avatarModel: Any? = pickedAvatarUri ?: avatarUrl.ifBlank { null }
+                    val avatarModel: Any? = avatarUrl.ifBlank { null }
                     if (avatarModel != null) {
                         AsyncImage(
                             model = avatarModel,
@@ -523,55 +481,11 @@ fun AccountScreen(
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Change your photo, name, country, phone, bio or social links.",
+                text = "Change your name, country, phone, bio or social links.",
                 color = NewFlexMuted,
                 fontSize = 13.sp
             )
             Spacer(modifier = Modifier.height(12.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val avatarModel: Any? = pickedAvatarUri ?: avatarUrl.ifBlank { null }
-                if (avatarModel != null) {
-                    AsyncImage(
-                        model = avatarModel,
-                        contentDescription = "Profile photo",
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(NewFlexViolet),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CameraAlt,
-                            contentDescription = null,
-                            tint = NewFlexWhite
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    OutlinedButton(
-                        onClick = { avatarPicker.launch("image/*") },
-                        enabled = !uploadingAvatar
-                    ) {
-                        Text(
-                            text = if (avatarUrl.isBlank() && pickedAvatarUri == null) "Add Photo"
-                            else "Change Photo",
-                            color = NewFlexCyan
-                        )
-                    }
-                    if (uploadingAvatar) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(text = "Uploading photo…", color = NewFlexMuted, fontSize = 12.sp)
-                    }
-                }
-            }
             Spacer(modifier = Modifier.height(12.dp))
             OutlinedTextField(
                 value = name,
