@@ -1,7 +1,7 @@
 package com.newflex.app.ui
 
+import android.app.Activity
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,19 +18,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,11 +58,11 @@ import com.newflex.app.ui.theme.NewFlexWhite
  * Every section is a stacked category section with a horizontal
  * scrolling row underneath — no chips, no single song list. All data comes
  * from the YouTube Data API (official artist channels); tapping a song
- * plays its audio only — no player UI, tap again to stop (patch 32);
- * tapping a channel circle opens that artist's channel page inside
- * the app, with all its videos and songs. No Spotify, iTunes or Apple
- * Music anywhere. No big headline at the top — the page starts
- * directly with the first section.
+ * plays it right there, inline, in the embedded YouTube player
+ * (autoplay, YouTube-style controls); tapping a channel circle opens
+ * that artist's channel page inside the app, with all its videos and
+ * songs. No Spotify, iTunes or Apple Music anywhere. No big headline at
+ * the top — the page starts directly with the first section.
  *
  * Limit: the YouTube Data API has no YT Music home / personalized-feed
  * endpoint, so there are no "Made for you" mixes here. The sections are
@@ -85,17 +85,19 @@ fun MusicScreen(
     val genreSections by viewModel.genreSections.collectAsState()
     val youtubeOn = viewModel.youtubeConfigured
 
-    // Patch 32 — songs play AUDIO ONLY: tapping a song starts its
-    // audio (no player UI); tapping it again stops it. The playing
-    // state is shared (SongAudioPlayer) so every screen shows the
-    // same song as playing.
-    val playingKey by SongAudioPlayer.currentKey.collectAsState()
+    // Inline player: tapping a song plays it right there, in place —
+    // the card/poster itself becomes the player (autoplay). Music is
+    // gated by the throttled interstitial, same as before.
+    val activity = LocalContext.current as? Activity
+    var playingKey by remember { mutableStateOf<String?>(null) }
     val onPlaySong: (ReleaseItem) -> Unit = { item ->
         val key = item.youtubeKey
         if (key.isNullOrBlank()) {
             onItemClick(item)
+        } else if (playingKey == key) {
+            playingKey = null
         } else {
-            SongAudioPlayer.toggle(key)
+            playInlineWithInterstitial(activity) { playingKey = key }
         }
     }
 
@@ -241,14 +243,7 @@ fun MusicScreen(
             }
         }
         if (!loading && !anythingShown && youtubeOn) {
-            // Patch 33 — a failed load says so, with a Retry button,
-            // instead of a bare line nobody can act on.
-            item {
-                LoadErrorCard(
-                    message = "Could not load music. Check your connection and tap Retry.",
-                    onRetry = { viewModel.loadMusic() }
-                )
-            }
+            item { EmptyState("Could not load music. Check your connection and try again.") }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
@@ -292,8 +287,15 @@ private fun QuickPicksSection(
 
 @Composable
 private fun QuickPickCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) {
-    // Patch 32 — audio only: the card stays a card; a pause badge on
-    // the thumbnail (and a cyan title) shows this song is playing.
+    if (isPlaying && !item.youtubeKey.isNullOrBlank()) {
+        // Tapped: the card itself becomes the player, in place.
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey!!,
+            appTitle = item.title,
+            modifier = Modifier.width(300.dp)
+        )
+        return
+    }
     Row(
         modifier = Modifier
             .width(300.dp)
@@ -303,36 +305,19 @@ private fun QuickPickCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boo
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(56.dp)) {
-            AsyncImage(
-                model = item.posterUrl,
-                contentDescription = item.title,
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(8.dp)),
-                contentScale = ContentScale.Crop
-            )
-            if (isPlaying) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Pause,
-                        contentDescription = "Playing",
-                        tint = NewFlexWhite,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-        }
+        AsyncImage(
+            model = item.posterUrl,
+            contentDescription = item.title,
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(8.dp)),
+            contentScale = ContentScale.Crop
+        )
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                color = if (isPlaying) NewFlexCyan else NewFlexWhite,
+                color = NewFlexWhite,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,

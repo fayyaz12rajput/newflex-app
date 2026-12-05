@@ -15,9 +15,7 @@ import com.newflex.app.data.TrailerItem
 import com.newflex.app.data.YouTubeApi
 import com.newflex.app.data.YouTubeApi.FullMovieResult
 import com.newflex.app.data.toReleaseItem
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -25,9 +23,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 
 data class DetailState(
     val item: ReleaseItem? = null,
@@ -256,8 +252,6 @@ class NewFlexViewModel : ViewModel() {
         viewModelScope.launch {
             _homeLoading.value = true
             _homeError.value = null
-            TmdbApi.clearFailures()
-            YouTubeApi.clearFailures()
             try {
                 // Every section fetches CONCURRENTLY — no section waits
                 // for another — and the core sections are published in
@@ -270,36 +264,26 @@ class NewFlexViewModel : ViewModel() {
                 // the "All Movies" extra pages and genre rows were
                 // fetched one call after another, so rows appeared
                 // one by one for minutes on a slow connection.
-                //
-                // Patch 33 — each section fetches on its own inside a
-                // supervisorScope (a slow or failing section can no
-                // longer poison the rest), and the whole core fetch is
-                // capped at 45s so a stuck connection cannot leave
-                // Home on the spinner forever.
-                val core = withTimeout(45_000) {
-                    withContext(Dispatchers.IO) {
-                        supervisorScope {
-                            val moviesRawDef = async { runCatching { TmdbApi.trendingMovies() }.getOrDefault(emptyList()) }
-                            val playingDef = async { runCatching { TmdbApi.nowPlayingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }.getOrDefault(emptyList()) }
-                            val comingDef = async { runCatching { TmdbApi.upcomingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }.getOrDefault(emptyList()) }
-                            val tvRawDef = async { runCatching { TmdbApi.trendingTv() }.getOrDefault(emptyList()) }
-                            val albumsDef = async { runCatching { YouTubeApi.newReleaseMusic() }.getOrDefault(emptyList()) }
-                            // Trailers reuse the trending lists fetched
-                            // above — no second trending fetch — and the
-                            // per-title /videos calls run in parallel.
-                            val trailersDef = async {
-                                runCatching {
-                                    TmdbApi.latestTrailers(moviesRawDef.await(), tvRawDef.await())
-                                }.getOrDefault(emptyList())
-                            }
-                            val movies = moviesRawDef.await().map { it.toReleaseItem(ReleaseKind.MOVIE) }
-                            val playing = playingDef.await()
-                            val coming = comingDef.await()
-                            val tv = tvRawDef.await().map { it.toReleaseItem(ReleaseKind.TV) }
-                            val albums = albumsDef.await()
-                            val trailers = trailersDef.await()
-                            CoreHome(movies, playing, coming, tv, albums, trailers)
+                val core = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val moviesRawDef = async { TmdbApi.trendingMovies() }
+                        val playingDef = async { TmdbApi.nowPlayingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
+                        val comingDef = async { TmdbApi.upcomingMovies().map { it.toReleaseItem(ReleaseKind.MOVIE) } }
+                        val tvRawDef = async { TmdbApi.trendingTv() }
+                        val albumsDef = async { YouTubeApi.newReleaseMusic() }
+                        // Trailers reuse the trending lists fetched
+                        // above — no second trending fetch — and the
+                        // per-title /videos calls run in parallel.
+                        val trailersDef = async {
+                            TmdbApi.latestTrailers(moviesRawDef.await(), tvRawDef.await())
                         }
+                        val movies = moviesRawDef.await().map { it.toReleaseItem(ReleaseKind.MOVIE) }
+                        val playing = playingDef.await()
+                        val coming = comingDef.await()
+                        val tv = tvRawDef.await().map { it.toReleaseItem(ReleaseKind.TV) }
+                        val albums = albumsDef.await()
+                        val trailers = trailersDef.await()
+                        CoreHome(movies, playing, coming, tv, albums, trailers)
                     }
                 }
                 // One atomic publish: every core section appears
@@ -313,108 +297,58 @@ class NewFlexViewModel : ViewModel() {
                 _newAlbums.value = core.albums
                 _trailers.value = core.trailers
                 _allMovies.value = (core.movies + core.playing + core.coming).distinctBy { it.id }
-                // Core paints now — the secondary rows arrive after,
-                // they must not hold the first paint hostage.
+                if (!tmdbConfigured && core.movies.isEmpty() && core.playing.isEmpty()) {
+                    _homeError.value = "TMDB_API_KEY_MISSING"
+                }
+                homeLoaded = true
                 _homeCoreReady.value = true
-                val hasData = core.movies.isNotEmpty() || core.playing.isNotEmpty() ||
-                    core.coming.isNotEmpty() || core.tv.isNotEmpty() ||
-                    core.albums.isNotEmpty() || core.trailers.isNotEmpty()
-                if (!hasData) {
-                    // Patch 33 — an all-empty load is a FAILED load,
-                    // not a loaded home: do not latch homeLoaded (so
-                    // the Retry button can try again) and say so on
-                    // screen instead of leaving a black page.
-                    _homeError.value = if (!tmdbConfigured) {
-                        "TMDB_API_KEY_MISSING"
-                    } else {
-                        loadFailureMessage()
-                    }
-                } else {
-                    homeLoaded = true
-                    core.albums.forEach { musicCache[it.id] = it }
-                    // Secondary sections — also fetched in parallel now
-                    // (was 8 extra-page calls, then 8 genre calls, one
-                    // after another) and published in a second atomic
-                    // batch, so they arrive together, soon after the
-                    // core paint, instead of row by row. A failure
-                    // here is non-fatal: the core home already loaded,
-                    // so the extra rows simply stay empty.
-                    try {
-                        val secondary = withContext(Dispatchers.IO) {
+                core.albums.forEach { musicCache[it.id] = it }
+                // Secondary sections — also fetched in parallel now
+                // (was 8 extra-page calls, then 8 genre calls, one
+                // after another) and published in a second atomic
+                // batch, so they arrive together, soon after the
+                // core paint, instead of row by row.
+                val secondary = withContext(Dispatchers.IO) {
+                    coroutineScope {
+                        val extraDef = async {
                             coroutineScope {
-                                val extraDef = async {
-                                    coroutineScope {
-                                        val popular = (1..5).map { page ->
-                                            async { TmdbApi.popularMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) } }
-                                        }
-                                        val topRated = (1..3).map { page ->
-                                            async { TmdbApi.topRatedMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) } }
-                                        }
-                                        (popular + topRated).awaitAll().flatten()
-                                    }
+                                val popular = (1..5).map { page ->
+                                    async { TmdbApi.popularMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) } }
                                 }
-                                val genresDef = async {
-                                    coroutineScope {
-                                        HOME_GENRES.map { (name, genreId) ->
-                                            async {
-                                                name to TmdbApi.discoverMovies(genreId)
-                                                    .map { it.toReleaseItem(ReleaseKind.MOVIE) }
-                                            }
-                                        }.awaitAll().filter { it.second.isNotEmpty() }
-                                    }
+                                val topRated = (1..3).map { page ->
+                                    async { TmdbApi.topRatedMovies(page).map { it.toReleaseItem(ReleaseKind.MOVIE) } }
                                 }
-                                val peopleDef = async { TmdbApi.popularPeople().take(10) }
-                                Triple(extraDef.await(), genresDef.await(), peopleDef.await())
+                                (popular + topRated).awaitAll().flatten()
                             }
                         }
-                        // 100 popular + 60 top rated + 20 trending + 20 now playing +
-                        // 20 upcoming = 220 max, deduplicated by movie id (200+ in practice).
-                        _allMovies.value = (secondary.first + core.movies + core.playing + core.coming)
-                            .distinctBy { it.id }
-                        _homeGenres.value = secondary.second
-                        _topPeople.value = secondary.third
-                    } catch (_: Exception) {
-                        // Secondary rows are nice-to-have; leave them empty.
+                        val genresDef = async {
+                            coroutineScope {
+                                HOME_GENRES.map { (name, genreId) ->
+                                    async {
+                                        name to TmdbApi.discoverMovies(genreId)
+                                            .map { it.toReleaseItem(ReleaseKind.MOVIE) }
+                                    }
+                                }.awaitAll().filter { it.second.isNotEmpty() }
+                            }
+                        }
+                        val peopleDef = async { TmdbApi.popularPeople().take(10) }
+                        Triple(extraDef.await(), genresDef.await(), peopleDef.await())
                     }
                 }
-            } catch (_: TimeoutCancellationException) {
-                // Patch 33 — the 45s cap fired: a failed load, not a
-                // loaded home; the error card offers a Retry.
-                _homeError.value = "Couldn't load — the connection timed out. Check your connection and tap Retry."
-            } catch (e: CancellationException) {
-                throw e
+                // 100 popular + 60 top rated + 20 trending + 20 now playing +
+                // 20 upcoming = 220 max, deduplicated by movie id (200+ in practice).
+                _allMovies.value = (secondary.first + core.movies + core.playing + core.coming)
+                    .distinctBy { it.id }
+                _homeGenres.value = secondary.second
+                _topPeople.value = secondary.third
             } catch (_: Exception) {
                 // Never leave Home spinning forever on a failed load —
-                // show the error card with a Retry button instead.
-                _homeError.value = "Couldn't load. Check your connection and tap Retry."
-            } finally {
-                // Patch 33 — Home paints after every finished load,
-                // failed or not, so the error card (not the spinner)
-                // is what the user sees on failure.
+                // show whatever (possibly empty) home there is.
                 _homeCoreReady.value = true
+            } finally {
                 _homeLoading.value = false
             }
             loadTodayReleases()
-        }
-    }
-
-    /**
-     * Patch 33 — user-facing reason for an all-empty home load, from
-     * the last failure each API recorded (if any): no connection vs
-     * timed out vs the service itself failing.
-     */
-    private fun loadFailureMessage(): String {
-        val cause = TmdbApi.lastFailure ?: YouTubeApi.lastFailure
-        return when {
-            cause == null -> "Couldn't load. Check your connection and tap Retry."
-            cause.startsWith("HTTP") ->
-                "The movie service isn't responding right now. Tap Retry."
-            cause.contains("Timeout", ignoreCase = true) ->
-                "Couldn't load — the connection timed out. Check your connection and tap Retry."
-            cause.contains("UnknownHost", ignoreCase = true) ||
-                cause.contains("ConnectException", ignoreCase = true) ->
-                "Couldn't connect — check your connection and tap Retry."
-            else -> "Couldn't load. Check your connection and tap Retry."
         }
     }
 
@@ -439,10 +373,7 @@ class NewFlexViewModel : ViewModel() {
     }
 
     fun loadMovies() {
-        // Patch 33 — an all-empty result is a failed load, not a loaded
-        // tab: only latch when at least one section has items, so a
-        // failed first load can be retried instead of staying blank.
-        if (_movieSections.value.any { it.second.isNotEmpty() }) return
+        if (_movieSections.value.isNotEmpty()) return
         viewModelScope.launch {
             _moviesLoading.value = true
             val sections = withContext(Dispatchers.IO) {
@@ -491,8 +422,7 @@ class NewFlexViewModel : ViewModel() {
     }
 
     fun loadTv() {
-        // Patch 33 — same as loadMovies: only latch on real data.
-        if (_tvSections.value.any { it.second.isNotEmpty() }) return
+        if (_tvSections.value.isNotEmpty()) return
         viewModelScope.launch {
             _tvLoading.value = true
             val sections = withContext(Dispatchers.IO) {
@@ -612,13 +542,7 @@ class NewFlexViewModel : ViewModel() {
                             val imagesDef = async { TmdbApi.movieImages(numericId) }
                             val providersDef = async { TmdbApi.watchProviders("movie", numericId) }
                             val videos = videosDef.await()
-                            // Patch 31 — prefer the OFFICIAL trailer for the
-                            // Watch Trailer button; fall back to any
-                            // trailer, then any YouTube video, so the
-                            // button never disappears for a title with
-                            // no official trailer.
-                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" && it.official }
-                                ?: videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
+                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
                                 ?: videos.firstOrNull { it.site == "YouTube" }
                             DetailState(
                                 item = detail.toReleaseItem(ReleaseKind.MOVIE),
@@ -633,10 +557,7 @@ class NewFlexViewModel : ViewModel() {
                                 providers = providersDef.await(),
                                 cast = creditsDef.await().take(15),
                                 images = imagesDef.await(),
-                                // Patch 31 — movie/TV page Videos list: ONLY
-                                // official trailers, at most 5. No
-                                // teasers, clips or featurettes.
-                                videos = videos.filter { it.site == "YouTube" && it.type == "Trailer" && it.official }.take(5),
+                                videos = videos.filter { it.site == "YouTube" },
                                 budget = detail.budget,
                                 revenue = detail.revenue
                             )
@@ -652,13 +573,7 @@ class NewFlexViewModel : ViewModel() {
                             val imagesDef = async { TmdbApi.tvImages(numericId) }
                             val providersDef = async { TmdbApi.watchProviders("tv", numericId) }
                             val videos = videosDef.await()
-                            // Patch 31 — prefer the OFFICIAL trailer for the
-                            // Watch Trailer button; fall back to any
-                            // trailer, then any YouTube video, so the
-                            // button never disappears for a title with
-                            // no official trailer.
-                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" && it.official }
-                                ?: videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
+                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
                                 ?: videos.firstOrNull { it.site == "YouTube" }
                             DetailState(
                                 item = detail.toReleaseItem(ReleaseKind.TV),
@@ -673,10 +588,7 @@ class NewFlexViewModel : ViewModel() {
                                 providers = providersDef.await(),
                                 cast = creditsDef.await().take(15),
                                 images = imagesDef.await(),
-                                // Patch 31 — movie/TV page Videos list: ONLY
-                                // official trailers, at most 5. No
-                                // teasers, clips or featurettes.
-                                videos = videos.filter { it.site == "YouTube" && it.type == "Trailer" && it.official }.take(5),
+                                videos = videos.filter { it.site == "YouTube" },
                                 budget = detail.budget,
                                 revenue = detail.revenue
                             )

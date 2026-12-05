@@ -17,18 +17,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,8 +83,15 @@ fun SectionHeader(title: String, subtitle: String? = null, onSeeAll: (() -> Unit
 
 @Composable
 fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) {
-    // Patch 32 — audio only: a playing song keeps its poster; the
-    // pause badge on it shows the song is playing. No player anywhere.
+    if (isPlaying && !item.youtubeKey.isNullOrBlank()) {
+        // Tapped: the poster itself becomes the player, in place.
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey!!,
+            appTitle = item.title,
+            modifier = Modifier.width(128.dp)
+        )
+        return
+    }
     Column(
         modifier = Modifier
             .width(128.dp)
@@ -133,23 +135,6 @@ fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean
                         )
                     }
                 }
-                if (isPlaying) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .size(28.dp)
-                            .background(NewFlexViolet, RoundedCornerShape(14.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Pause,
-                            contentDescription = "Playing",
-                            tint = NewFlexWhite,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -188,9 +173,9 @@ fun ReleaseRowSection(
     items: List<ReleaseItem>,
     onItemClick: (ReleaseItem) -> Unit,
     onSeeAll: (() -> Unit)? = null,
-    /** The youtubeKey currently playing audio-only in this row (music). */
+    /** The youtubeKey currently playing inline in this row (music). */
     playingKey: String? = null,
-    /** When set, taps on items with a youtubeKey play audio-only instead of opening the detail. */
+    /** When set, taps on items with a youtubeKey play inline instead of opening the detail. */
     onPlayClick: ((ReleaseItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
@@ -214,72 +199,62 @@ fun ReleaseRowSection(
     }
 }
 
-/**
- * Patch 32 — a trailer card is just a card now: tapping it (or the
- * "Watch on YouTube" option under it) opens the trailer in YouTube's
- * own player inside the app (Custom Tab) after the pre-video ad.
- * No in-app player anywhere.
- */
 @Composable
-fun TrailerCard(item: TrailerItem, onClick: () -> Unit) {
-    Column {
-        Card(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onClick() },
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
-        ) {
-            Box(modifier = Modifier.fillMaxWidth().height(190.dp)) {
-                AsyncImage(
-                    model = item.posterUrl,
-                    contentDescription = item.title,
-                    modifier = Modifier.fillMaxWidth().height(190.dp),
-                    contentScale = ContentScale.Crop
+fun TrailerCard(item: TrailerItem, onClick: () -> Unit, isPlaying: Boolean = false) {
+    if (isPlaying) {
+        // Tapped: the card itself becomes the player, in place.
+        InlineYouTubePlayer(
+            videoKey = item.youtubeKey,
+            appTitle = item.title,
+            modifier = Modifier.fillMaxWidth()
+        )
+        return
+    }
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().height(190.dp)) {
+            AsyncImage(
+                model = item.posterUrl,
+                contentDescription = item.title,
+                modifier = Modifier.fillMaxWidth().height(190.dp),
+                contentScale = ContentScale.Crop
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(56.dp)
+                    .background(NewFlexViolet.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PlayArrow,
+                    contentDescription = "Play trailer",
+                    tint = NewFlexWhite,
+                    modifier = Modifier.size(32.dp)
                 )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(56.dp)
-                        .background(NewFlexViolet.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Play trailer",
-                        tint = NewFlexWhite,
-                        modifier = Modifier.size(32.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.padding(12.dp)) {
-                Text(
-                    text = item.title,
-                    color = NewFlexWhite,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (item.releaseDate.isNotBlank()) {
-                    Text(
-                        text = item.releaseDate,
-                        color = NewFlexMuted,
-                        fontSize = 12.sp
-                    )
-                }
             }
         }
-        TextButton(
-            onClick = onClick,
-            modifier = Modifier.padding(horizontal = 4.dp)
-        ) {
+        Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = "Watch on YouTube",
-                color = NewFlexCyan,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold
+                text = item.title,
+                color = NewFlexWhite,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
+            if (item.releaseDate.isNotBlank()) {
+                Text(
+                    text = item.releaseDate,
+                    color = NewFlexMuted,
+                    fontSize = 12.sp
+                )
+            }
         }
     }
 }
@@ -316,64 +291,6 @@ fun ApiKeyNoticeCard() {
                     text = "Create a free account at themoviedb.org, go to Settings > API, copy your API key, and add it in app/build.gradle.kts (TMDB_API_KEY). Music works without any key, and new releases will then appear automatically.",
                     color = NewFlexMuted,
                     fontSize = 12.sp
-                )
-            }
-        }
-    }
-}
-
-/**
- * Patch 33 — visible load failure with a Retry button, in the same
- * card style as [ApiKeyNoticeCard]. Shown when a load finishes with
- * no data at all, so a failed load never looks like an empty black
- * page again. The message already says what went wrong ("check your
- * connection", "timed out", "service isn't responding"); the button
- * retries the same load.
- */
-@Composable
-fun LoadErrorCard(message: String, onRetry: () -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1A1A))
-    ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = NewFlexGold,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Couldn't load",
-                        color = NewFlexWhite,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = message,
-                        color = NewFlexMuted,
-                        fontSize = 12.sp
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = onRetry,
-                colors = ButtonDefaults.buttonColors(containerColor = NewFlexCyan),
-                modifier = Modifier.align(Alignment.End)
-            ) {
-                Text(
-                    text = "Retry",
-                    color = Color.Black,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 13.sp
                 )
             }
         }
