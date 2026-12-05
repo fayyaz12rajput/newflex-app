@@ -542,7 +542,13 @@ class NewFlexViewModel : ViewModel() {
                             val imagesDef = async { TmdbApi.movieImages(numericId) }
                             val providersDef = async { TmdbApi.watchProviders("movie", numericId) }
                             val videos = videosDef.await()
-                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
+                            // Patch 31 — prefer the OFFICIAL trailer for the
+                            // Watch Trailer button; fall back to any
+                            // trailer, then any YouTube video, so the
+                            // button never disappears for a title with
+                            // no official trailer.
+                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" && it.official }
+                                ?: videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
                                 ?: videos.firstOrNull { it.site == "YouTube" }
                             DetailState(
                                 item = detail.toReleaseItem(ReleaseKind.MOVIE),
@@ -557,7 +563,10 @@ class NewFlexViewModel : ViewModel() {
                                 providers = providersDef.await(),
                                 cast = creditsDef.await().take(15),
                                 images = imagesDef.await(),
-                                videos = videos.filter { it.site == "YouTube" },
+                                // Patch 31 — movie/TV page Videos list: ONLY
+                                // official trailers, at most 5. No
+                                // teasers, clips or featurettes.
+                                videos = videos.filter { it.site == "YouTube" && it.type == "Trailer" && it.official }.take(5),
                                 budget = detail.budget,
                                 revenue = detail.revenue
                             )
@@ -573,7 +582,13 @@ class NewFlexViewModel : ViewModel() {
                             val imagesDef = async { TmdbApi.tvImages(numericId) }
                             val providersDef = async { TmdbApi.watchProviders("tv", numericId) }
                             val videos = videosDef.await()
-                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
+                            // Patch 31 — prefer the OFFICIAL trailer for the
+                            // Watch Trailer button; fall back to any
+                            // trailer, then any YouTube video, so the
+                            // button never disappears for a title with
+                            // no official trailer.
+                            val trailer = videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" && it.official }
+                                ?: videos.firstOrNull { it.site == "YouTube" && it.type == "Trailer" }
                                 ?: videos.firstOrNull { it.site == "YouTube" }
                             DetailState(
                                 item = detail.toReleaseItem(ReleaseKind.TV),
@@ -588,7 +603,10 @@ class NewFlexViewModel : ViewModel() {
                                 providers = providersDef.await(),
                                 cast = creditsDef.await().take(15),
                                 images = imagesDef.await(),
-                                videos = videos.filter { it.site == "YouTube" },
+                                // Patch 31 — movie/TV page Videos list: ONLY
+                                // official trailers, at most 5. No
+                                // teasers, clips or featurettes.
+                                videos = videos.filter { it.site == "YouTube" && it.type == "Trailer" && it.official }.take(5),
                                 budget = detail.budget,
                                 revenue = detail.revenue
                             )
