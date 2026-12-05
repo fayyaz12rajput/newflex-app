@@ -69,13 +69,17 @@ fun AudioPlayerHost() {
     // requested song — or the WebView itself — changes.
     LaunchedEffect(key, webView) {
         val view = webView ?: return@LaunchedEffect
-        if (key.isNullOrBlank()) {
+        // Patch 32d: capture the delegated property into a local val
+        // first — the compiler cannot smart-cast a delegated
+        // property, so `key` stays nullable after isNullOrBlank().
+        val k = key
+        if (k.isNullOrBlank()) {
             view.stopLoading()
             view.loadUrl("about:blank")
             view.onPause()
         } else {
             view.onResume()
-            view.loadUrl(youtubeWatchUrl(key))
+            view.loadUrl(youtubeWatchUrl(k))
         }
     }
 
