@@ -1,6 +1,5 @@
 package com.newflex.app.ui
 
-import android.app.Activity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,12 +18,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
@@ -45,10 +40,9 @@ fun SearchScreen(
     val results by viewModel.searchResults.collectAsState()
     val searching by viewModel.searching.collectAsState()
 
-    // Inline player: a tapped song plays right there, in place — the
-    // row itself becomes the player (autoplay).
-    val activity = LocalContext.current as? Activity
-    var playingKey by remember { mutableStateOf<String?>(null) }
+    // Patch 32 — a tapped song plays audio-only (no player UI);
+    // anything else opens its detail page.
+    val playingKey by SongAudioPlayer.currentKey.collectAsState()
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -102,25 +96,17 @@ fun SearchScreen(
             val key = item.youtubeKey
             val isMusic = item.kind == ReleaseKind.MUSIC_SONG ||
                 item.kind == ReleaseKind.MUSIC_ALBUM
-            if (isMusic && !key.isNullOrBlank() && key == playingKey) {
-                InlineYouTubePlayer(
-                    videoKey = key,
-                    appTitle = item.title,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            } else {
-                SongRow(item = item, onClick = {
+            SongRow(
+                item = item,
+                onClick = {
                     if (isMusic && !key.isNullOrBlank()) {
-                        if (playingKey == key) {
-                            playingKey = null
-                        } else {
-                            playInlineWithInterstitial(activity) { playingKey = key }
-                        }
+                        SongAudioPlayer.toggle(key)
                     } else {
                         onItemClick(item)
                     }
-                })
-            }
+                },
+                isPlaying = isMusic && !key.isNullOrBlank() && key == playingKey
+            )
         }
         // Ad 2 of 2 in the page body (patch 18).
         if (results.isNotEmpty()) {
