@@ -4,9 +4,14 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -62,6 +67,32 @@ import kotlinx.coroutines.withContext
 /** Plain holder (not state): assigned inside the WebView factory, read by BackHandler. */
 private class PlayerFullscreenHandle {
     var hide: (() -> Unit)? = null
+}
+
+/**
+ * Patch 31 — JS bridge for the player WebView. Plain DOM inspection
+ * only (reading the <video> element's size/state and disabling its
+ * text tracks) — NOT the YouTube JS API: no YT.Player, no
+ * iframe_api, no enablejsapi. The injected script calls onVideoSize
+ * when the video reports its real dimensions (auto aspect-ratio
+ * box) and onVideoStuck when a playing video's clock freezes for
+ * 10s (one automatic reload). Bridge calls arrive on a background
+ * thread, so everything is posted to the main thread first.
+ */
+private class PlayerJsBridge(
+    private val mainHandler: Handler,
+    private val onVideoSize: (Int, Int) -> Unit,
+    private val onVideoStuck: () -> Unit
+) {
+    @JavascriptInterface
+    fun onVideoSize(width: Int, height: Int) {
+        mainHandler.post { onVideoSize(width, height) }
+    }
+
+    @JavascriptInterface
+    fun onVideoStuck() {
+        mainHandler.post { onVideoStuck() }
+    }
 }
 
 /**
@@ -178,6 +209,51 @@ private class PlayerFullscreenHandle {
  * control-bar speaker) — sound is on by default via the JS
  * unmute, no tap to unmute, no mute button to tap.
  *
+ * Patch 31 — black video is BACK (screenshots 3:48 / 3:51 / 3:55 PM,
+ * Videos-section player, several videos): the page loads, the
+ * player starts, audio plays, but the picture is BLACK — and the
+ * watch-page title is still cropped on the left with a dark bar on
+ * the left edge, while the 3:51 shot still shows the YouTube header
+ * and the TAP TO UNMUTE bar. What the evidence proves, file by
+ * file: (a) NO layer/clip remains on ANY player path — a repo-wide
+ * search finds setLayerType only in patch 24's comment and zero
+ * graphicsLayer hits, and the manifest has
+ * android:hardwareAccelerated=true on the application AND
+ * MainActivity; (b) the injected CSS never touches the <video>
+ * element, .html5-video-container or #player (only chrome, banners
+ * and mute controls are hidden); (c) the loading overlay is only a
+ * small spinner that goes away on pageFinished — there is no black
+ * overlay to get stuck; (d) all six player instances (Detail
+ * banner + Videos, Home/Browse cards, Music, Channel, Search) use
+ * this one composable, so the Videos-section player is NOT a
+ * different player — the header/unmute in the 3:51 shot is a
+ * TIMING gap: on a slow connection the video starts playing long
+ * before onPageFinished fires, and the script was only injected
+ * there. The remaining real cause is the page LAYOUT: with
+ * useWideViewPort + loadWithOverviewMode the page lays out wider
+ * than this box (the dark bar + cropped title in every screenshot
+ * prove the visible window is a shifted slice of the page), and
+ * on this phone (TECNO SPARK 20, Mali GPU) the video's hardware
+ * surface is positioned from the page layout — a mis-laid-out page
+ * leaves the surface outside the visible box, so the box stays
+ * black while the audio plays. Fix, all in this file: the wide
+ * viewport is OFF (the layout viewport IS the WebView width, so
+ * the page can only ever be exactly as wide as the box); the
+ * cleanup script is injected EARLY via onProgressChanged (from
+ * 60%) as well as onPageFinished, so the header/unmute/captions
+ * are hidden before the video starts; the script now reports the
+ * video's real size (videoWidth/videoHeight) through the NfPlayer
+ * bridge and the box resizes itself to the video's own aspect
+ * ratio (16:9 landscape, 9:16 vertical, fullscreen stays
+ * fullscreen); it disables every text track (captions OFF) and
+ * hides the CC button; it unmutes harder (also the mobile unmute
+ * control, only while muted); and it watches the video's clock —
+ * a playing video whose currentTime freezes for 10s triggers ONE
+ * automatic reload, so a stalled video never sits black. The
+ * script also logs the video's state ([NF] ...) to Logcat every
+ * 5s (onConsoleMessage, tag NfPlayer) so the next diagnosis can
+ * tell decoding apart from compositing at a glance.
+ *
  * Layout follows YouTube's own watch page: the video plays on top
  * (YouTube's own player), and the video's title, channel and
  * views/date show directly below it, from the metadata call.
@@ -218,6 +294,11 @@ fun InlineYouTubePlayer(
     // leaves the screen when there is no history left.
     var canGoBack by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    // Patch 31 — auto aspect ratio: the video's own ratio, reported
+    // by the <video> element once its metadata loads (16:9
+    // landscape, 9:16 vertical, anything in between). Default 16:9
+    // until the first report; reset per video.
+    var videoAspect by remember { mutableStateOf(16f / 9f) }
     val fullscreenHandle = remember { PlayerFullscreenHandle() }
 
     // Metadata for the info row below the player — best effort only,
@@ -227,6 +308,7 @@ fun InlineYouTubePlayer(
         pageFailed = false
         autoRetried = false
         canGoBack = false
+        videoAspect = 16f / 9f
         detail = null
         if (videoKey.isBlank()) return@LaunchedEffect
         detail = withContext(Dispatchers.IO) { YouTubeApi.getVideoDetail(videoKey) }
@@ -279,12 +361,15 @@ fun InlineYouTubePlayer(
     }
 
     Column(modifier = modifier) {
-        // The player: 16:9, black. The watch page autoplays, like
-        // the YouTube site itself does when a video page opens.
+        // The player: the video's OWN aspect ratio (patch 31) —
+        // 16:9 for a landscape video, 9:16 for a vertical one, so
+        // the video is never cropped and never letterboxed by a
+        // fixed box. The watch page autoplays, like the YouTube
+        // site itself does when a video page opens.
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .aspectRatio(videoAspect)
                 .background(Color.Black)
         ) {
             key(videoKey, reloadNonce) {
@@ -345,8 +430,23 @@ fun InlineYouTubePlayer(
                                 WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             settings.javaScriptCanOpenWindowsAutomatically = true
                             settings.databaseEnabled = true
-                            settings.useWideViewPort = true
-                            settings.loadWithOverviewMode = true
+                            // Patch 31 — OFF, see the file header:
+                            // a wide viewport lets the page lay out
+                            // wider than this box (dark bar + cropped
+                            // title in every screenshot), and on this
+                            // phone the video surface is positioned
+                            // from the page layout — a mis-laid-out
+                            // page leaves the surface outside the
+                            // visible box, so the box stays black
+                            // while the audio plays. With the wide
+                            // viewport off, the layout viewport IS
+                            // the WebView width, so the page can only
+                            // ever be exactly as wide as the box.
+                            // The injected device-width meta +
+                            // overflow-x hidden + scroll-to-x=0 stay
+                            // as well.
+                            settings.useWideViewPort = false
+                            settings.loadWithOverviewMode = false
                             settings.cacheMode = WebSettings.LOAD_DEFAULT
                             settings.allowContentAccess = true
                             // No setLayerType here (patch 24): the
@@ -493,10 +593,64 @@ fun InlineYouTubePlayer(
                                     customViewCallback = null
                                     isFullscreen = false
                                 }
+
+                                // Patch 31 — inject EARLY: on a slow
+                                // connection the video starts playing
+                                // (audio, TAP TO UNMUTE bar, header
+                                // visible) long before onPageFinished
+                                // fires, so the cleanup must already
+                                // be installed by the time the player
+                                // appears. The script is idempotent
+                                // (a reinstall is a no-op), so
+                                // injecting again at 100% and at
+                                // onPageFinished is harmless.
+                                private var progressInjected = false
+
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                    if (!progressInjected && newProgress >= 60) {
+                                        progressInjected = true
+                                        view?.evaluateJavascript(PLAYER_ONLY_CLEANUP_JS, null)
+                                    }
+                                }
+
+                                // Patch 31 — the injected script logs
+                                // the video's state ([NF] ...) to
+                                // Logcat for diagnosis.
+                                override fun onConsoleMessage(message: ConsoleMessage?): Boolean {
+                                    val text = message?.message() ?: return false
+                                    if (text.contains("[NF]")) Log.d("NfPlayer", text)
+                                    return false
+                                }
                             }
                             fullscreenHandle.hide = {
                                 (webChromeClient as? WebChromeClient)?.onHideCustomView()
                             }
+                            // Patch 31 — JS bridge (see PlayerJsBridge):
+                            // reports the video's real size for the
+                            // auto aspect-ratio box, and a stuck video
+                            // for one automatic reload. Installed
+                            // before the page loads, so the script can
+                            // call it from its very first run.
+                            addJavascriptInterface(
+                                PlayerJsBridge(
+                                    Handler(Looper.getMainLooper()),
+                                    onVideoSize = { w, h ->
+                                        if (w > 0 && h > 0) {
+                                            val ratio = w.toFloat() / h.toFloat()
+                                            if (ratio.isFinite()) {
+                                                videoAspect = ratio.coerceIn(0.5f, 2.4f)
+                                            }
+                                        }
+                                    },
+                                    onVideoStuck = {
+                                        if (!autoRetried) {
+                                            autoRetried = true
+                                            reloadNonce++
+                                        }
+                                    }
+                                ),
+                                "NfPlayer"
+                            )
                             // Patch 29 — YouTube's OWN player: the
                             // watch page loads directly as this
                             // WebView's main frame. The nested iframe
@@ -736,6 +890,22 @@ private fun safeVideoKey(videoKey: String): String =
  * WITH sound, no tap. A video that never began (paused at
  * < 1s) is started once per video; a video the user paused
  * later is never force-resumed.
+ * Patch 31 — additions to the same script: (a) captions OFF —
+ * every text track is disabled on every run and the CC button is
+ * hidden by CSS (.ytp-subtitles-button / .ytp-caption-button);
+ * (b) sound ON, harder — the unmute click also tries any control
+ * labelled Unmute (the mobile bar is not .ytp-unmute), and only
+ * while the video is actually muted; (c) auto aspect ratio — the
+ * script reports videoWidth/videoHeight through the NfPlayer JS
+ * bridge whenever they change, and the Compose box resizes to
+ * that ratio; (d) stuck detection — a playing video whose
+ * currentTime freezes for 10s reports onVideoStuck for one
+ * automatic reload; (e) diagnostics — the video's state is logged
+ * ([NF] ...) every 5s for Logcat. The script is also injected
+ * EARLY now (onProgressChanged from 60%), not only at
+ * onPageFinished, because on a slow connection the video starts
+ * before the page finishes.
+ *
  * (3) Guards: the unmute runs at most every 400ms and the
  * banner text scan every 2s, so the observer never fights the
  * player; the style element is installed once per page.
@@ -755,6 +925,7 @@ private const val PLAYER_ONLY_CLEANUP_JS = """
     '.ytp-endscreen-content,.ytp-pause-overlay,.ytp-ce-element,' +
     '.ytp-ce-covering-overlay,.ytp-ce-video{display:none !important;}' +
     '.ytp-unmute,.ytp-mute-button{display:none !important;}' +
+    '.ytp-subtitles-button,.ytp-caption-button{display:none !important;}' +
     '#player,#player-container,ytd-player{margin:0 !important;width:100% !important;}';
   var st = document.createElement('style');
   st.id = 'nf-player-only';
@@ -772,20 +943,79 @@ private const val PLAYER_ONLY_CLEANUP_JS = """
   } catch (e3) {}
   var lastRun = 0;
   var lastBannerRun = 0;
+  var lastLogAt = 0;
   window.__nfClean = function() {
     var now = Date.now();
     if (now - lastRun < 400) return;
     lastRun = now;
     try { if (window.scrollX !== 0) window.scrollTo(0, 0); } catch (e5) {}
     try {
-      var un = document.querySelector('.ytp-unmute');
-      if (un) un.click();
       var v = document.querySelector('video');
       if (v) {
-        if (v.muted) { v.muted = false; v.volume = 1; }
         if (v.currentSrc !== window.__nfVideoSrc) {
           window.__nfVideoSrc = v.currentSrc;
           window.__nfStarted = false;
+          window.__nfVideoSize = '';
+          window.__nfStuckReported = false;
+          window.__nfStuckAt = 0;
+          window.__nfLastTime = -1;
+        }
+        // Patch 31 — captions OFF: disable every text track, every
+        // run (YouTube re-adds tracks when the video changes), so
+        // no subtitles ever show.
+        try {
+          if (v.textTracks) {
+            for (var ti = 0; ti < v.textTracks.length; ti++) {
+              try { v.textTracks[ti].mode = 'disabled'; } catch (e6) {}
+            }
+          }
+        } catch (e7) {}
+        // Patch 31 — sound ON: only touch the controls while the
+        // video is actually muted. The mobile page's unmute bar is
+        // not '.ytp-unmute', so also try any control labelled
+        // Unmute; then force the element itself unmuted.
+        if (v.muted) {
+          try {
+            var un = document.querySelector('.ytp-unmute');
+            if (un) { un.click(); }
+            else {
+              var btns = document.querySelectorAll('button[aria-label]');
+              for (var bi = 0; bi < btns.length; bi++) {
+                var lb = btns[bi].getAttribute('aria-label') || '';
+                if (/unmute/i.test(lb)) { btns[bi].click(); break; }
+              }
+            }
+          } catch (e8) {}
+          v.muted = false;
+          v.volume = 1;
+        }
+        // Patch 31 — auto aspect ratio: report the real video size
+        // to the app (NfPlayer bridge) whenever it changes.
+        if (v.videoWidth > 0 && v.videoHeight > 0) {
+          var sz = v.videoWidth + 'x' + v.videoHeight;
+          if (sz !== window.__nfVideoSize) {
+            window.__nfVideoSize = sz;
+            try { window.NfPlayer.onVideoSize(v.videoWidth, v.videoHeight); } catch (e9) {}
+          }
+        }
+        // Patch 31 — stuck video: playing, but the clock frozen for
+        // 10s (decodes nothing / stream stalled) — one reload.
+        if (!v.paused && v.readyState >= 2) {
+          if (v.currentTime === window.__nfLastTime) {
+            if (!window.__nfStuckAt) window.__nfStuckAt = now;
+            else if (now - window.__nfStuckAt > 10000 && !window.__nfStuckReported) {
+              window.__nfStuckReported = true;
+              try { window.NfPlayer.onVideoStuck(); } catch (e10) {}
+            }
+          } else {
+            window.__nfLastTime = v.currentTime;
+            window.__nfStuckAt = 0;
+          }
+        }
+        // Patch 31 — diagnostics: video state to Logcat every 5s.
+        if (now - lastLogAt > 5000) {
+          lastLogAt = now;
+          try { console.log('[NF] video ' + v.videoWidth + 'x' + v.videoHeight + ' t=' + v.currentTime.toFixed(1) + ' paused=' + v.paused + ' muted=' + v.muted + ' rs=' + v.readyState); } catch (e11) {}
         }
         if (v.paused && v.currentTime < 1 && !window.__nfStarted) {
           window.__nfStarted = true;
