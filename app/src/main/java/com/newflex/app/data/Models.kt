@@ -112,7 +112,10 @@ data class TmdbVideo(
     val key: String = "",
     val site: String = "",
     val type: String = "",
-    val name: String = ""
+    val name: String = "",
+    // TMDB /videos: true when this is the channel's official
+    // upload. Default false so older cached payloads still parse.
+    val official: Boolean = false
 )
 
 @Serializable

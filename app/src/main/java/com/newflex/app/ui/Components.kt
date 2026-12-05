@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
@@ -24,6 +25,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,15 +85,8 @@ fun SectionHeader(title: String, subtitle: String? = null, onSeeAll: (() -> Unit
 
 @Composable
 fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean = false) {
-    if (isPlaying && !item.youtubeKey.isNullOrBlank()) {
-        // Tapped: the poster itself becomes the player, in place.
-        InlineYouTubePlayer(
-            videoKey = item.youtubeKey!!,
-            appTitle = item.title,
-            modifier = Modifier.width(128.dp)
-        )
-        return
-    }
+    // Patch 32 — audio only: a playing song keeps its poster; the
+    // pause badge on it shows the song is playing. No player anywhere.
     Column(
         modifier = Modifier
             .width(128.dp)
@@ -135,6 +130,23 @@ fun ReleasePosterCard(item: ReleaseItem, onClick: () -> Unit, isPlaying: Boolean
                         )
                     }
                 }
+                if (isPlaying) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(6.dp)
+                            .size(28.dp)
+                            .background(NewFlexViolet, RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Pause,
+                            contentDescription = "Playing",
+                            tint = NewFlexWhite,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
@@ -173,9 +185,9 @@ fun ReleaseRowSection(
     items: List<ReleaseItem>,
     onItemClick: (ReleaseItem) -> Unit,
     onSeeAll: (() -> Unit)? = null,
-    /** The youtubeKey currently playing inline in this row (music). */
+    /** The youtubeKey currently playing audio-only in this row (music). */
     playingKey: String? = null,
-    /** When set, taps on items with a youtubeKey play inline instead of opening the detail. */
+    /** When set, taps on items with a youtubeKey play audio-only instead of opening the detail. */
     onPlayClick: ((ReleaseItem) -> Unit)? = null
 ) {
     if (items.isEmpty()) return
@@ -199,62 +211,72 @@ fun ReleaseRowSection(
     }
 }
 
+/**
+ * Patch 32 — a trailer card is just a card now: tapping it (or the
+ * "Watch on YouTube" option under it) opens the trailer in YouTube's
+ * own player inside the app (Custom Tab) after the pre-video ad.
+ * No in-app player anywhere.
+ */
 @Composable
-fun TrailerCard(item: TrailerItem, onClick: () -> Unit, isPlaying: Boolean = false) {
-    if (isPlaying) {
-        // Tapped: the card itself becomes the player, in place.
-        InlineYouTubePlayer(
-            videoKey = item.youtubeKey,
-            appTitle = item.title,
-            modifier = Modifier.fillMaxWidth()
-        )
-        return
-    }
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() },
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
-    ) {
-        Box(modifier = Modifier.fillMaxWidth().height(190.dp)) {
-            AsyncImage(
-                model = item.posterUrl,
-                contentDescription = item.title,
-                modifier = Modifier.fillMaxWidth().height(190.dp),
-                contentScale = ContentScale.Crop
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(56.dp)
-                    .background(NewFlexViolet.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "Play trailer",
-                    tint = NewFlexWhite,
-                    modifier = Modifier.size(32.dp)
+fun TrailerCard(item: TrailerItem, onClick: () -> Unit) {
+    Column {
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onClick() },
+            shape = RoundedCornerShape(12.dp),
+            colors = CardDefaults.cardColors(containerColor = NewFlexNavyLight)
+        ) {
+            Box(modifier = Modifier.fillMaxWidth().height(190.dp)) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = item.title,
+                    modifier = Modifier.fillMaxWidth().height(190.dp),
+                    contentScale = ContentScale.Crop
                 )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(56.dp)
+                        .background(NewFlexViolet.copy(alpha = 0.9f), RoundedCornerShape(28.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play trailer",
+                        tint = NewFlexWhite,
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.padding(12.dp)) {
+                Text(
+                    text = item.title,
+                    color = NewFlexWhite,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.releaseDate.isNotBlank()) {
+                    Text(
+                        text = item.releaseDate,
+                        color = NewFlexMuted,
+                        fontSize = 12.sp
+                    )
+                }
             }
         }
-        Column(modifier = Modifier.padding(12.dp)) {
+        TextButton(
+            onClick = onClick,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        ) {
             Text(
-                text = item.title,
-                color = NewFlexWhite,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                text = "Watch on YouTube",
+                color = NewFlexCyan,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
             )
-            if (item.releaseDate.isNotBlank()) {
-                Text(
-                    text = item.releaseDate,
-                    color = NewFlexMuted,
-                    fontSize = 12.sp
-                )
-            }
         }
     }
 }

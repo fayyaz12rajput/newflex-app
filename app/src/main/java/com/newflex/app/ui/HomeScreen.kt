@@ -16,9 +16,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -58,11 +55,11 @@ fun HomeScreen(
     val topPeople by viewModel.topPeople.collectAsState()
     val tmdbConfigured = viewModel.tmdbConfigured
 
-    // Inline players: a tapped trailer / song plays right there, in
-    // place — the card itself becomes the player (autoplay).
+    // Patch 32 — no in-app player: a tapped trailer opens in
+    // YouTube's own player inside the app (Custom Tab) after the
+    // pre-video ad; a tapped song plays audio-only.
     val activity = LocalContext.current as? Activity
-    var trailerPlayingKey by remember { mutableStateOf<String?>(null) }
-    var musicPlayingKey by remember { mutableStateOf<String?>(null) }
+    val musicPlayingKey by SongAudioPlayer.currentKey.collectAsState()
 
     // Home only paints once the whole core set (trending movies, TV,
     // trailers, new music) is ready — before that it is just the
@@ -177,15 +174,8 @@ fun HomeScreen(
                             TrailerCard(
                                 item = trailer,
                                 onClick = {
-                                    if (trailerPlayingKey == trailer.youtubeKey) {
-                                        trailerPlayingKey = null
-                                    } else {
-                                        playInlineWithRewarded(activity) {
-                                            trailerPlayingKey = trailer.youtubeKey
-                                        }
-                                    }
-                                },
-                                isPlaying = trailer.youtubeKey == trailerPlayingKey
+                                    openVideoOnYouTube(activity, trailer.youtubeKey)
+                                }
                             )
                         }
                     }
@@ -221,10 +211,8 @@ fun HomeScreen(
                         val key = item.youtubeKey
                         if (key.isNullOrBlank()) {
                             onItemClick(item)
-                        } else if (musicPlayingKey == key) {
-                            musicPlayingKey = null
                         } else {
-                            playInlineWithInterstitial(activity) { musicPlayingKey = key }
+                            SongAudioPlayer.toggle(key)
                         }
                     }
                 )
