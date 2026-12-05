@@ -64,9 +64,11 @@ private fun isValidEmail(email: String): Boolean =
  * Login / Sign Up / Forgot Password for New Flex (Firebase Auth).
  * Login is the first/default screen; Sign Up is a secondary link
  * ("Don't have an account? Sign up") for users without an account.
- * Sign Up: email, password, confirm password, country, and a simple in-app
- * human check ("I'm not a robot" + an addition question). This is a basic
- * in-app check, not Google reCAPTCHA.
+ * Sign Up: email, password and confirm password, an optional name
+ * and country, and a simple in-app human check ("I'm not a robot" +
+ * an addition question). This is a basic in-app check, not Google
+ * reCAPTCHA. Nothing else is needed — after sign-up the user is
+ * logged straight in; there is no profile to complete first.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -142,10 +144,6 @@ fun AuthScreen(
         }
         if (password != confirmPassword) {
             error = "Passwords do not match."
-            return
-        }
-        if (country.isBlank()) {
-            error = "Please select your country."
             return
         }
         if (!humanChecked) {
@@ -275,7 +273,7 @@ fun AuthScreen(
                         .menuAnchor(MenuAnchorType.PrimaryNotEditable)
                         .fillMaxWidth(),
                     readOnly = true,
-                    label = { Text(text = "Country") },
+                    label = { Text(text = "Country (optional)") },
                     placeholder = { Text(text = "Select your country", color = NewFlexMuted) },
                     trailingIcon = {
                         ExposedDropdownMenuDefaults.TrailingIcon(expanded = countryExpanded)

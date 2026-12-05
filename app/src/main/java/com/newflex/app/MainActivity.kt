@@ -33,12 +33,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +59,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import coil.compose.AsyncImage
 import com.google.android.gms.ads.MobileAds
+import com.google.firebase.auth.FirebaseAuth
 import com.newflex.app.data.FlexAuth
 import com.newflex.app.data.FlexUser
 import com.newflex.app.data.ReleaseItem
@@ -87,6 +90,7 @@ import com.newflex.app.ui.theme.NewFlexRed
 import com.newflex.app.ui.theme.NewFlexTheme
 import com.newflex.app.ui.theme.NewFlexWhite
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class BottomTab(
@@ -147,6 +151,28 @@ class MainActivity : ComponentActivity() {
                     } else {
                         AuthState.Guest
                     }
+                }
+                // Follow the SDK's persisted session as well as the
+                // first check above: if Firebase restores the user a
+                // moment after launch, the app still lands on LoggedIn
+                // instead of Guest. The listener only ever upgrades
+                // to LoggedIn — Guest comes only from the first check
+                // or from an explicit log out — so a sign-in is never
+                // lost by a late restore, and it never ends on its own.
+                val authScope = rememberCoroutineScope()
+                DisposableEffect(Unit) {
+                    val listener = FirebaseAuth.AuthStateListener { fbAuth ->
+                        if (fbAuth.currentUser != null && authState !is AuthState.LoggedIn) {
+                            authScope.launch {
+                                val user = withContext(Dispatchers.IO) {
+                                    FlexAuth.getCurrentUser()
+                                }
+                                if (user != null) authState = AuthState.LoggedIn(user)
+                            }
+                        }
+                    }
+                    FlexAuth.addAuthStateListener(listener)
+                    onDispose { FlexAuth.removeAuthStateListener(listener) }
                 }
 
                 val loggedIn = authState is AuthState.LoggedIn

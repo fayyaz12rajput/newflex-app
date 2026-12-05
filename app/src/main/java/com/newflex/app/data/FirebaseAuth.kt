@@ -11,7 +11,6 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.UserProfileChangeRequest
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
-import com.google.firebase.storage.FirebaseStorage
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,7 +76,6 @@ sealed class AuthResult {
 object FlexAuth {
     private val auth: FirebaseAuth get() = FirebaseAuth.getInstance()
     private val db: FirebaseFirestore get() = FirebaseFirestore.getInstance()
-    private val storage: FirebaseStorage get() = FirebaseStorage.getInstance()
 
     private fun nowIso(): String {
         val format = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
@@ -300,6 +298,21 @@ object FlexAuth {
     }
 
     /**
+     * Follows the Firebase SDK's persisted session: fires whenever
+     * the signed-in user changes, including a restore that lands a
+     * moment after app start. The app uses this so a restored
+     * login is never missed and the sign-in stays until the user
+     * explicitly logs out (or the account is deleted).
+     */
+    fun addAuthStateListener(listener: FirebaseAuth.AuthStateListener) {
+        auth.addAuthStateListener(listener)
+    }
+
+    fun removeAuthStateListener(listener: FirebaseAuth.AuthStateListener) {
+        auth.removeAuthStateListener(listener)
+    }
+
+    /**
      * Sends Firebase's password-reset link to the user's Gmail.
      * Returns null on success, or an error message to show.
      */
@@ -373,25 +386,6 @@ object FlexAuth {
             null
         } catch (e: Exception) {
             friendlyError(e)
-        }
-    }
-
-    /**
-     * Uploads a JPEG avatar to Firebase Storage (folder "avatars",
-     * public read). The file path is
-     * "<user id or sanitised email>/avatar-<epoch>.jpg".
-     * Returns the download URL on success, or null on failure.
-     * Storage must be enabled in the Firebase console.
-     */
-    fun uploadAvatar(userId: String, email: String, bytes: ByteArray): String? {
-        val safeId = userId.ifBlank { email }.replace(Regex("[^A-Za-z0-9_@.-]"), "_")
-        val path = "avatars/$safeId/avatar-${System.currentTimeMillis()}.jpg"
-        return try {
-            val ref = storage.reference.child(path)
-            withRetry { Tasks.await(ref.putBytes(bytes), 60, TimeUnit.SECONDS) }
-            Tasks.await(ref.downloadUrl, 30, TimeUnit.SECONDS)?.toString()
-        } catch (_: Exception) {
-            null
         }
     }
 

@@ -141,11 +141,12 @@ dependencies {
 
     // Firebase backend (patch 26 — full switch from Supabase):
     // Auth for accounts, Firestore for profiles/full-movie cache/
-    // reviews/messages, Storage for avatars. Same BOM version.
+    // reviews/messages. Same BOM version. (Photo upload was removed
+    // in patch 28 — there is no Storage backend, so the
+    // firebase-storage-ktx dependency is gone too.)
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
-    implementation("com.google.firebase:firebase-storage-ktx")
-    // Tasks.await() for the blocking Auth/Firestore/Storage calls
+    // Tasks.await() for the blocking Auth/Firestore calls
     // (all backend calls run on Dispatchers.IO).
     implementation("com.google.android.gms:play-services-tasks:18.1.0")
 
