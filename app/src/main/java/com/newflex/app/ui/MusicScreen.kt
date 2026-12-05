@@ -241,7 +241,14 @@ fun MusicScreen(
             }
         }
         if (!loading && !anythingShown && youtubeOn) {
-            item { EmptyState("Could not load music. Check your connection and try again.") }
+            // Patch 33 — a failed load says so, with a Retry button,
+            // instead of a bare line nobody can act on.
+            item {
+                LoadErrorCard(
+                    message = "Could not load music. Check your connection and tap Retry.",
+                    onRetry = { viewModel.loadMusic() }
+                )
+            }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }
