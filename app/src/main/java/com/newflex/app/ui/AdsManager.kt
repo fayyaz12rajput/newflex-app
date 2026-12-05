@@ -27,13 +27,24 @@ const val ADMOB_NATIVE_AD_UNIT_ID = "ca-app-pub-7211548122441212/6222571952"
  * was about their policy on the ad libraries, not a reason to remove ads
  * from our own builds; that store decision is still pending with the user.)
  *
- * - Interstitial: shown only on every 10th detail open (counter, kept in
- *   SharedPreferences so it survives restarts), never on every tap.
- * - Rewarded: shown only on every 8th trailer/video-option click.
- *   The trailer/video opens after the ad is dismissed (or immediately
- *   if no ad is ready yet / when it is not an ad turn).
- * Both reload themselves after showing, so the next one is ready.
- * Banner + native ads are unchanged (non-intrusive).
+ * Patch 32 ad policy (per Muhammad):
+ * - Pre-video ad: every video tap counts. On every 4th tap a SHORT
+ *   interstitial shows before the video opens; on every 16th tap the
+ *   LONGER rewarded ad shows instead. All other taps open the video
+ *   straight away.
+ * - Duration caps (enforced app-side, because the network sets the
+ *   creative's own length): a normal ad may never block the video
+ *   longer than 15 seconds (5s / 10s / 15s ads), and the rare long ad
+ *   never longer than 30 seconds. If the ad is still showing when its
+ *   cap is reached, the video opens anyway — onDone fires exactly
+ *   once, and the ad's later dismiss is a no-op. No ad bigger than
+ *   30 seconds may ever block the user.
+ * - Detail-open interstitial: every 5th detail open (was every 10th).
+ * - Banner + native ads are unchanged (non-intrusive); banners also
+ *   auto-refresh with a fresh ad every 2 minutes (see BannerAd).
+ *
+ * Both full-screen ad formats reload themselves after showing, so the
+ * next one is ready.
  *
  * Load failures are retried with backoff and logged (Logcat tag
  * "AdsManager"): a single failed load at startup used to mean no ads
@@ -50,9 +61,20 @@ object AdsManager {
 
     private const val PREFS = "newflex_ads"
     private const val KEY_DETAIL_COUNT = "detail_open_count"
-    private const val KEY_TRAILER_COUNT = "trailer_click_count"
-    private const val INTERSTITIAL_EVERY = 10
-    private const val REWARDED_EVERY = 8
+    private const val KEY_VIDEO_TAP_COUNT = "video_tap_count"
+    // Detail-open interstitial: every 5th detail open (patch 32 —
+    // slightly more ads than the old every-10th).
+    private const val INTERSTITIAL_EVERY = 5
+    // Pre-video ads (patch 32): a short interstitial on every 4th
+    // video tap; the longer rewarded ad only on every 16th tap
+    // (16 is inside the allowed 10–20 range).
+    private const val SHORT_AD_EVERY = 4
+    private const val LONG_AD_EVERY = 16
+    // Blocking caps: normal ads never hold the video longer than
+    // 15s; the rare long ad never longer than 30s. Nothing bigger
+    // than 30s may ever run.
+    private const val SHORT_AD_CAP_MS = 15_000L
+    private const val LONG_AD_CAP_MS = 30_000L
 
     /** Counts one event and returns the new total (persisted). */
     private fun nextCount(context: Context, key: String): Int {
@@ -125,7 +147,7 @@ object AdsManager {
     }
 
     fun showInterstitial(activity: Activity, onDone: () -> Unit) {
-        // Only every 10th detail open shows an ad — the rest open straight away.
+        // Only every 5th detail open shows an ad — the rest open straight away.
         if (nextCount(activity, KEY_DETAIL_COUNT) % INTERSTITIAL_EVERY != 0) {
             onDone()
             return
@@ -182,33 +204,98 @@ object AdsManager {
         )
     }
 
-    fun showRewarded(activity: Activity, onDone: () -> Unit) {
-        // Only every 8th trailer/video click shows an ad — the rest play straight away.
-        if (nextCount(activity, KEY_TRAILER_COUNT) % REWARDED_EVERY != 0) {
+    /**
+     * Pre-video ad (patch 32): called on every video tap. Counts the
+     * tap and decides which ad, if any, runs before the video opens:
+     * every 16th tap the longer rewarded ad (up to 30s), every 4th
+     * tap a short interstitial (up to 15s), every other tap no ad.
+     * onDone fires exactly once — either when the ad is dismissed /
+     * fails, or when its cap is reached (the video then opens over
+     * the still-showing ad). If no ad is ready, the video opens
+     * straight away and a fresh load starts for the next tap.
+     */
+    fun showPreVideoAd(activity: Activity?, onDone: () -> Unit) {
+        if (activity == null) {
             onDone()
             return
         }
-        val ad = rewardedAd
-        if (ad == null) {
-            // No ad ready — start a fresh load for the next trailer click.
-            loadRewarded(activity)
+        val count = nextCount(activity, KEY_VIDEO_TAP_COUNT)
+        when {
+            count % LONG_AD_EVERY == 0 ->
+                showCappedFullScreenAd(activity, useRewarded = true, LONG_AD_CAP_MS, onDone)
+            count % SHORT_AD_EVERY == 0 ->
+                showCappedFullScreenAd(activity, useRewarded = false, SHORT_AD_CAP_MS, onDone)
+            else -> onDone()
+        }
+    }
+
+    /**
+     * Shows one full-screen ad with a hard blocking cap. The ad's own
+     * creative length is set by the network; the cap is about how long
+     * it may hold the user back — at the cap the video opens anyway.
+     */
+    private fun showCappedFullScreenAd(
+        activity: Activity,
+        useRewarded: Boolean,
+        capMs: Long,
+        onDone: () -> Unit
+    ) {
+        val rewarded = if (useRewarded) rewardedAd else null
+        val interstitial = if (!useRewarded) interstitialAd else null
+        if ((useRewarded && rewarded == null) || (!useRewarded && interstitial == null)) {
+            // No ad ready — start a fresh load for the next tap and
+            // open the video straight away.
+            if (useRewarded) loadRewarded(activity) else loadInterstitial(activity)
             onDone()
             return
         }
-        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-            override fun onAdDismissedFullScreenContent() {
-                rewardedAd = null
-                loadRewarded(activity)
+        var done = false
+        val capRunnable = Runnable {
+            if (!done) {
+                done = true
+                Log.d(TAG, "Ad cap reached (${capMs / 1000}s) — opening video anyway")
                 onDone()
+            }
+        }
+        mainHandler.postDelayed(capRunnable, capMs)
+        val finish: () -> Unit = {
+            if (!done) {
+                done = true
+                mainHandler.removeCallbacks(capRunnable)
+                onDone()
+            }
+        }
+        val callback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                if (useRewarded) {
+                    rewardedAd = null
+                    loadRewarded(activity)
+                } else {
+                    interstitialAd = null
+                    loadInterstitial(activity)
+                }
+                finish()
             }
 
             override fun onAdFailedToShowFullScreenContent(error: AdError) {
-                rewardedAd = null
-                loadRewarded(activity)
-                onDone()
+                if (useRewarded) {
+                    rewardedAd = null
+                    loadRewarded(activity)
+                } else {
+                    interstitialAd = null
+                    loadInterstitial(activity)
+                }
+                finish()
             }
         }
-        // The reward itself is access to the trailer, which opens on dismiss.
-        ad.show(activity) { }
+        if (useRewarded) {
+            rewarded!!.fullScreenContentCallback = callback
+            // The reward itself is access to the video, which opens on
+            // dismiss (or at the 30s cap, whichever comes first).
+            rewarded.show(activity) { }
+        } else {
+            interstitial!!.fullScreenContentCallback = callback
+            interstitial.show(activity)
+        }
     }
 }
