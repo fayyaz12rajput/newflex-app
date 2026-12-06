@@ -47,6 +47,7 @@ fun HomeScreen(
 ) {
     val loading by viewModel.homeLoading.collectAsState()
     val homeCoreReady by viewModel.homeCoreReady.collectAsState()
+    val homeError by viewModel.homeError.collectAsState()
     val trendingMovies by viewModel.trendingMovies.collectAsState()
     val nowPlaying by viewModel.nowPlaying.collectAsState()
     val upcoming by viewModel.upcoming.collectAsState()
@@ -64,6 +65,11 @@ fun HomeScreen(
     var trailerPlayingKey by remember { mutableStateOf<String?>(null) }
     var musicPlayingKey by remember { mutableStateOf<String?>(null) }
 
+    // Patch 33 — "TMDB_API_KEY_MISSING" is a setup notice, not a load
+    // failure: the ApiKeyNoticeCard below covers it, so it never
+    // reaches the error card as raw text.
+    val loadError = homeError?.takeIf { it != "TMDB_API_KEY_MISSING" }
+
     // Home only paints once the whole core set (trending movies, TV,
     // trailers, new music) is ready — before that it is just the
     // loading spinner. Without this gate the fast YouTube music list
@@ -71,6 +77,23 @@ fun HomeScreen(
     // opening the app showed a random music video instead of the
     // home page (patch 25).
     if (!homeCoreReady) {
+        if (loadError != null) {
+            // Patch 33 — a finished-but-failed load shows the error
+            // card with Retry instead of spinning forever.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 48.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                LoadErrorCard(
+                    message = loadError,
+                    onRetry = { viewModel.loadHome() }
+                )
+            }
+            return
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -91,6 +114,17 @@ fun HomeScreen(
         // tagline, no refresh icon in a header row.
         if (!tmdbConfigured) {
             item { ApiKeyNoticeCard() }
+        }
+
+        // Patch 33 — a failed load says so, with a Retry button,
+        // instead of leaving a black page.
+        if (loadError != null) {
+            item {
+                LoadErrorCard(
+                    message = loadError,
+                    onRetry = { viewModel.loadHome() }
+                )
+            }
         }
 
         if (loading && trendingMovies.isEmpty() && newAlbums.isEmpty()) {
