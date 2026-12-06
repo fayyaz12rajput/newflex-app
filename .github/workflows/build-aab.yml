@@ -35,9 +35,19 @@ jobs:
       - name: Build release AAB
         run: gradle bundleRelease -PTMDB_API_KEY=${{secrets.TMDB_API_KEY}} -PYOUTUBE_API_KEY=${{secrets.YOUTUBE_API_KEY}} -PRELEASE_STORE_FILE=$GITHUB_WORKSPACE/release.keystore -PRELEASE_STORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }} -PRELEASE_KEY_ALIAS=${{ secrets.KEY_ALIAS }} -PRELEASE_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}
 
+      - name: Build release APK
+        run: gradle assembleRelease -PTMDB_API_KEY=${{secrets.TMDB_API_KEY}} -PYOUTUBE_API_KEY=${{secrets.YOUTUBE_API_KEY}} -PRELEASE_STORE_FILE=$GITHUB_WORKSPACE/release.keystore -PRELEASE_STORE_PASSWORD=${{ secrets.KEYSTORE_PASSWORD }} -PRELEASE_KEY_ALIAS=${{ secrets.KEY_ALIAS }} -PRELEASE_KEY_PASSWORD=${{ secrets.KEY_PASSWORD }}
+
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v4
         with:
           name: newflex-release-aab
           path: app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: newflex-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
