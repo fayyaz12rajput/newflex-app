@@ -31,7 +31,6 @@ private fun safeVideoKey(videoKey: String): String =
  */
 fun openVideoOnYouTube(activity: Activity?, videoKey: String) {
     if (activity == null) return
-    SongAudioPlayer.stop()
     AdsManager.showPreVideoAd(activity) {
         val url = youtubeWatchUrl(videoKey)
         if (!openInCustomTab(activity, url)) {

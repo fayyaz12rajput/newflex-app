@@ -41,7 +41,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.newflex.app.NewFlexViewModel
-import com.newflex.app.data.MusicArtist
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexGold
@@ -49,15 +48,14 @@ import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexNavyLight
 import com.newflex.app.ui.theme.NewFlexWhite
 
-enum class BrowseTab { MOVIES, TV, MUSIC }
+enum class BrowseTab { MOVIES, TV }
 
 @Composable
 fun BrowseScreen(
     tab: BrowseTab,
     viewModel: NewFlexViewModel,
     onItemClick: (ReleaseItem) -> Unit,
-    onPersonClick: (Int) -> Unit = {},
-    onArtistClick: (MusicArtist) -> Unit = {}
+    onPersonClick: (Int) -> Unit = {}
 ) {
     when (tab) {
         BrowseTab.MOVIES -> {
@@ -68,7 +66,8 @@ fun BrowseScreen(
                 loading = loading,
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
-                onItemClick = onItemClick
+                onItemClick = onItemClick,
+                onRetry = { viewModel.loadMovies() }
             )
         }
         BrowseTab.TV -> {
@@ -81,6 +80,7 @@ fun BrowseScreen(
                 tmdbConfigured = viewModel.tmdbConfigured,
                 sections = sections,
                 onItemClick = onItemClick,
+                onRetry = { viewModel.loadTv() },
                 footer = {
                     PersonCircleRow(
                         title = "Top TV Stars",
@@ -90,16 +90,7 @@ fun BrowseScreen(
                     )
                 }
             )
-        }
-        BrowseTab.MUSIC -> {
-            LaunchedEffect(Unit) { viewModel.loadMusic() }
-            MusicScreen(
-                viewModel = viewModel,
-                onItemClick = onItemClick,
-                onArtistClick = onArtistClick
-            )
-        }
-    }
+        }    }
 }
 
 @Composable
@@ -108,6 +99,7 @@ private fun BrowseContent(
     tmdbConfigured: Boolean,
     sections: List<Pair<String, List<ReleaseItem>>>,
     onItemClick: (ReleaseItem) -> Unit,
+    onRetry: () -> Unit = {},
     footer: (@Composable () -> Unit)? = null
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -136,7 +128,7 @@ private fun BrowseContent(
                         onItemClick = onItemClick
                     )
                 }
-                if (index == firstSectionIndex) {
+                if (index == firstSectionIndex || index == firstSectionIndex + 2) {
                     item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
                 }
             }
@@ -148,7 +140,14 @@ private fun BrowseContent(
             item { footer() }
         }
         if (!loading && tmdbConfigured && sections.all { it.second.isEmpty() }) {
-            item { EmptyState("Nothing here yet. Check your connection and try again.") }
+            // Patch 33 — a failed load says so, with a Retry button,
+            // instead of a bare "nothing here" line nobody can act on.
+            item {
+                LoadErrorCard(
+                    message = "Couldn't load. Check your connection and tap Retry.",
+                    onRetry = onRetry
+                )
+            }
         }
         item { Spacer(modifier = Modifier.height(16.dp)) }
     }

@@ -20,6 +20,9 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -313,6 +316,64 @@ fun ApiKeyNoticeCard() {
                     text = "Create a free account at themoviedb.org, go to Settings > API, copy your API key, and add it in app/build.gradle.kts (TMDB_API_KEY). Music works without any key, and new releases will then appear automatically.",
                     color = NewFlexMuted,
                     fontSize = 12.sp
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Patch 33 — visible load failure with a Retry button, in the same
+ * card style as [ApiKeyNoticeCard]. Shown when a load finishes with
+ * no data at all, so a failed load never looks like an empty black
+ * page again. The message already says what went wrong ("check your
+ * connection", "timed out", "service isn't responding"); the button
+ * retries the same load.
+ */
+@Composable
+fun LoadErrorCard(message: String, onRetry: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF2A1A1A))
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Icon(
+                    imageVector = Icons.Filled.Warning,
+                    contentDescription = null,
+                    tint = NewFlexGold,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Couldn't load",
+                        color = NewFlexWhite,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = message,
+                        color = NewFlexMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Button(
+                onClick = onRetry,
+                colors = ButtonDefaults.buttonColors(containerColor = NewFlexCyan),
+                modifier = Modifier.align(Alignment.End)
+            ) {
+                Text(
+                    text = "Retry",
+                    color = Color.Black,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
                 )
             }
         }

@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.newflex.app.NewFlexViewModel
 import com.newflex.app.data.ReleaseItem
-import com.newflex.app.data.ReleaseKind
 import com.newflex.app.ui.theme.NewFlexCyan
 import com.newflex.app.ui.theme.NewFlexMuted
 import com.newflex.app.ui.theme.NewFlexWhite
@@ -39,11 +38,6 @@ fun SearchScreen(
     val query by viewModel.searchQuery.collectAsState()
     val results by viewModel.searchResults.collectAsState()
     val searching by viewModel.searching.collectAsState()
-
-    // Patch 32 — a tapped song plays audio-only (no player UI);
-    // anything else opens its detail page.
-    val playingKey by SongAudioPlayer.currentKey.collectAsState()
-
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
             // No big "Search" headline: the page starts directly with the
@@ -53,7 +47,7 @@ fun SearchScreen(
                     value = query,
                     onValueChange = { viewModel.search(it) },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(text = "Search titles, shows, songs…", color = NewFlexMuted) },
+                    placeholder = { Text(text = "Search movies and shows…", color = NewFlexMuted) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Filled.Search,
@@ -89,24 +83,11 @@ fun SearchScreen(
         }
         if (!searching && query.isBlank()) {
             item {
-                EmptyState("Type a movie, show or song name to search.")
+                EmptyState("Type a movie or show name to search.")
             }
         }
         items(results) { item ->
-            val key = item.youtubeKey
-            val isMusic = item.kind == ReleaseKind.MUSIC_SONG ||
-                item.kind == ReleaseKind.MUSIC_ALBUM
-            SongRow(
-                item = item,
-                onClick = {
-                    if (isMusic && !key.isNullOrBlank()) {
-                        SongAudioPlayer.toggle(key)
-                    } else {
-                        onItemClick(item)
-                    }
-                },
-                isPlaying = isMusic && !key.isNullOrBlank() && key == playingKey
-            )
+            SongRow(item = item, onClick = { onItemClick(item) })
         }
         // Ad 2 of 2 in the page body (patch 18).
         if (results.isNotEmpty()) {

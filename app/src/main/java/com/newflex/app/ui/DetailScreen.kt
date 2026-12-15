@@ -94,16 +94,6 @@ fun DetailScreen(
     // pre-video ad, and songs play audio-only (no player UI). The
     // audio state is shared (SongAudioPlayer) so every screen shows
     // the same song as playing.
-    val audioPlayingKey by SongAudioPlayer.currentKey.collectAsState()
-
-    // Music songs/albums play audio-only from the Play Audio button
-    // below the banner — the song's own video id comes from the detail item.
-    val musicKey = if (kind == ReleaseKind.MUSIC_SONG || kind == ReleaseKind.MUSIC_ALBUM) {
-        detail.item?.youtubeKey
-    } else {
-        null
-    }
-
     LaunchedEffect(kind, id) {
         viewModel.loadDetail(kind, id)
     }
@@ -175,29 +165,7 @@ fun DetailScreen(
                         contentScale = ContentScale.Crop
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                }
-                // Music detail: the song plays audio-only — tap to
-                // play, tap again to stop. No player UI anywhere.
-                if (musicKey != null) {
-                    Button(
-                        onClick = { SongAudioPlayer.toggle(musicKey) },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = NewFlexViolet)
-                    ) {
-                        Icon(
-                            imageVector = if (audioPlayingKey == musicKey) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = NewFlexWhite
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (audioPlayingKey == musicKey) "Pause" else "Play Audio",
-                            color = NewFlexWhite
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(16.dp))
-                }
-                // Ad 1 of 2 in the page body (patch 30b): moved up
+                }                // Ad 1 of 2 in the page body (patch 30b): moved up
                 // here, right under the banner, so it is visible
                 // without scrolling — the old spot (after Photos)
                 // was so far down the page that the detail screen

@@ -28,7 +28,7 @@ import kotlinx.coroutines.delay
  * backoff, so the banner appears once AdMob starts filling.
  *
  * Patch 32 — auto-refresh: while the banner is on screen, a fresh ad
- * loads in its place every 2 minutes (120s), for as long as the app
+ * loads in its place every 1 minute (60s, AdMob minimum), for as long as the app
  * is open. The refresh loop is tied to this composable, so it stops
  * when the screen leaves the composition. 120s is above AdMob's 60s
  * minimum refresh guidance.
@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 const val ADMOB_BANNER_AD_UNIT_ID = "ca-app-pub-7211548122441212/9844755219"
 
 /** Fresh ad in every banner slot every 2 minutes (patch 32). */
-private const val BANNER_REFRESH_MS = 120_000L
+private const val BANNER_REFRESH_MS = 60_000L
 
 @Composable
 fun BannerAd(modifier: Modifier = Modifier) {

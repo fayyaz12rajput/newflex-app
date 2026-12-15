@@ -68,12 +68,12 @@ object AdsManager {
     // Pre-video ads (patch 32): a short interstitial on every 4th
     // video tap; the longer rewarded ad only on every 16th tap
     // (16 is inside the allowed 10–20 range).
-    private const val SHORT_AD_EVERY = 4
+    private const val SHORT_AD_EVERY = 1
     private const val LONG_AD_EVERY = 16
     // Blocking caps: normal ads never hold the video longer than
     // 15s; the rare long ad never longer than 30s. Nothing bigger
     // than 30s may ever run.
-    private const val SHORT_AD_CAP_MS = 15_000L
+    private const val SHORT_AD_CAP_MS = 5_000L
     private const val LONG_AD_CAP_MS = 30_000L
 
     /** Counts one event and returns the new total (persisted). */
@@ -220,13 +220,7 @@ object AdsManager {
             return
         }
         val count = nextCount(activity, KEY_VIDEO_TAP_COUNT)
-        when {
-            count % LONG_AD_EVERY == 0 ->
-                showCappedFullScreenAd(activity, useRewarded = true, capMs = LONG_AD_CAP_MS, onDone = onDone)
-            count % SHORT_AD_EVERY == 0 ->
-                showCappedFullScreenAd(activity, useRewarded = false, capMs = SHORT_AD_CAP_MS, onDone = onDone)
-            else -> onDone()
-        }
+        showCappedFullScreenAd(activity, useRewarded = false, capMs = SHORT_AD_CAP_MS, onDone = onDone)
     }
 
     /**

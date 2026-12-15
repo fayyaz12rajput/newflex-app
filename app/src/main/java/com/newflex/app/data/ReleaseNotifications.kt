@@ -123,7 +123,7 @@ object ReleaseNotifications {
         TodayReleases(movies, tv, music)
     }
 
-    private const val MAX_TODAY_ITEMS = 10
+    private const val MAX_TODAY_ITEMS = 1
 }
 
 /** Runs once a day (~9 AM) and posts today's releases as one notification. */
