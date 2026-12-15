@@ -56,7 +56,7 @@ jobs:
                           },'''
           t, n = re.subn(r'title = \{\s*Text\(\s*text = "New Flex",.*?\}\s*,', lambda m: field, t, count=1, flags=re.S)
           assert n == 1, 'top bar title not found'
-          t, n = re.subn(r'IconButton\(\s*onClick = \{\s*navController\.navigate\("search"\) \{.*?\}\s*\}\s*\) \{\s*Icon\(Icons\.Filled\.Search, contentDescription = "Search", tint = NewFlexWhite\)\s*\}', '', t, count=1, flags=re.S)
+          t, n = re.subn(r'IconButton\(\s*onClick = \{\s*navController\.navigate\("search"\) \{.*?\}\s*\}\s*\) \{\s*Icon\(\s*imageVector = Icons\.Filled\.Search,\s*contentDescription = "Search",\s*tint = NewFlexWhite\s*\)\s*\}', '', t, count=1, flags=re.S)
           assert n == 1, 'search icon button not found'
           p.write_text(t)
           print('Top typeable search bar applied')
