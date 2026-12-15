@@ -1,0 +1,85 @@
+name: Apply Patch34
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract Patch34 over the repo
+        run: |
+          python3 - <<'PY'
+          import zipfile, pathlib, re, sys
+          root = pathlib.Path('.')
+          z = zipfile.ZipFile('patch34-changed-files.zip')
+          names = [n for n in z.namelist() if not n.endswith('/') and '__MACOSX' not in n and not n.endswith('.DS_Store')]
+          print('ZIP FILE COUNT:', len(names))
+          for n in names:
+              print('ZIP:', n)
+          if len(names) != 13:
+              print('ERROR: expected 13 changed files')
+              sys.exit(1)
+          root_files = {'build.gradle.kts','settings.gradle.kts','gradle.properties','README.md','local.properties'}
+          def dest_for(name):
+              parts = [p for p in name.split('/') if p not in ('', '.')]
+              if parts[0] in ('app', '.github') or parts[0] in root_files:
+                  return '/'.join(parts)
+              if len(parts) > 1 and (parts[1] in ('app', '.github') or parts[1] in root_files):
+                  return '/'.join(parts[1:])
+              if 'src' in parts:
+                  return 'app/' + '/'.join(parts[parts.index('src'):])
+              if parts[0] == 'com':
+                  return 'app/src/main/java/' + '/'.join(parts)
+              if len(parts) == 1:
+                  matches = [str(p) for p in root.rglob(parts[0]) if '.git' not in p.parts]
+                  print('BASENAME MATCHES:', parts[0], matches)
+                  if len(matches) == 1:
+                      return matches[0]
+                  print('ERROR: cannot map bare file', name)
+                  sys.exit(1)
+              return '/'.join(parts)
+          for name in names:
+              dest = pathlib.Path(dest_for(name))
+              dest.parent.mkdir(parents=True, exist_ok=True)
+              dest.write_bytes(z.read(name))
+              print('APPLIED:', name, '->', dest)
+          for dead in ['MusicScreen.kt','AudioPlayer.kt','AuthScreen.kt','AccountScreen.kt','ChannelScreen.kt','PublicProfileScreen.kt']:
+              found = [p for p in pathlib.Path('app').rglob(dead)]
+              for p in found:
+                  p.unlink()
+                  print('DELETED:', p)
+              if not found:
+                  print('DELETE NOT FOUND (already absent):', dead)
+          gradle = pathlib.Path('app/build.gradle.kts')
+          text = gradle.read_text()
+          text = re.sub(r'versionCode\s*=\s*\d+', 'versionCode = 5', text)
+          text = re.sub(r'versionName\s*=\s*"[^"]*"', 'versionName = "1.5"', text)
+          gradle.write_text(text)
+          print('VERSION SET TO 1.5 code 5')
+          notif = pathlib.Path('app/src/main/java/com/newflex/app/data/ReleaseNotifications.kt')
+          if notif.exists():
+              t = notif.read_text()
+              t2 = re.sub(r'MAX_TODAY_ITEMS\s*=\s*\d+', 'MAX_TODAY_ITEMS = 1', t)
+              t2 = t2.replace('.take(20)', '.take(1)')
+              if t2 != t:
+                  notif.write_text(t2)
+                  print('NOTIFICATION CAP SET TO 1 (latest same-day release only)')
+              else:
+                  print('NOTIFICATION CAP: no MAX_TODAY_ITEMS/take(20) pattern found')
+          pathlib.Path('patch34-changed-files.zip').unlink()
+          print('ZIP REMOVED FROM REPO')
+          PY
+      - name: Commit patched tree
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git status --short
+          git diff --cached --stat
+          git commit -m "Apply Patch34 v1.5 (versionCode 5) [skip ci]"
+          git push origin HEAD:main
