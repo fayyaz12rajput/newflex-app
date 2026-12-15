@@ -228,7 +228,7 @@ fun HomeScreen(
                     )
                 }
             }
-        }        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+        };        item { BannerAd(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
         // 200+ movies in one vertical grid (3 columns).
         if (allMovies.isNotEmpty()) {
             item {
