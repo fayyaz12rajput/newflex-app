@@ -21,8 +21,8 @@ android {
         applicationId = "com.newflex.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.5"
+        versionCode = 6
+        versionName = "1.6"
 
         // Free TMDB API key (v3). Get one at themoviedb.org > Settings > API.
         // The key is passed at build time as a Gradle property (-PTMDB_API_KEY=...)
@@ -146,6 +146,9 @@ dependencies {
     // firebase-storage-ktx dependency is gone too.)
     implementation("com.google.firebase:firebase-auth-ktx")
     implementation("com.google.firebase:firebase-firestore-ktx")
+    // Firebase Cloud Messaging push notifications (patch 35 / v1.6).
+    // Same BOM; topic "new_releases", sent from Firebase Console.
+    implementation("com.google.firebase:firebase-messaging-ktx")
     // Tasks.await() for the blocking Auth/Firestore calls
     // (all backend calls run on Dispatchers.IO).
     implementation("com.google.android.gms:play-services-tasks:18.1.0")
