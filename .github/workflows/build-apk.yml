@@ -119,7 +119,7 @@ jobs:
           body: |
             New Flex v1.6 (versionCode 6)
 
-            - Patch 34: no login system, app opens straight to Home as guest
+            - Patch 35: FCM push notifications (new_releases topic, newflex_releases channel)
             - Typeable search bar at the front of the top bar
             - Release alerts only for titles released that same day (latest release that day, no daily 20-item list)
             - Signed APK for direct download and signed AAB for Google Play
