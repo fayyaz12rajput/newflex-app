@@ -1,14 +1,18 @@
 package com.newflex.app
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -24,8 +28,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -35,7 +37,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -50,6 +51,8 @@ import androidx.navigation.navArgument
 import com.google.android.gms.ads.MobileAds
 import com.newflex.app.data.ReleaseItem
 import com.newflex.app.data.ReleaseKind
+import com.google.firebase.messaging.FirebaseMessaging
+import com.newflex.app.data.NewFlexMessagingService
 import com.newflex.app.data.ReleaseNotifications
 import com.newflex.app.ui.AdsManager
 import com.newflex.app.ui.BrowseScreen
@@ -92,6 +95,12 @@ private val TOP_BAR_ROUTES = BOTTOM_TABS.map { it.route } + "trailers"
 class MainActivity : ComponentActivity() {
     private val viewModel: NewFlexViewModel by viewModels()
 
+    // Android 13+ notification permission (patch 35): asked once on
+    // first launch; if denied, pushes simply stay off and the app
+    // works as before. Result needs no handling.
+    private val notificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         MobileAds.initialize(this)
@@ -103,6 +112,19 @@ class MainActivity : ComponentActivity() {
         // Daily ~9 AM release alerts (only notifies when the user enabled
         // them in My Account).
         ReleaseNotifications.schedule(this)
+        // FCM push notifications (patch 35 / v1.6): create the channel,
+        // subscribe to the "new_releases" topic Fayyaz sends to from
+        // Firebase Console, and ask the Android 13+ permission once.
+        ReleaseNotifications.createChannel(this)
+        FirebaseMessaging.getInstance()
+            .subscribeToTopic(NewFlexMessagingService.TOPIC_NEW_RELEASES)
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(
+                this, Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         // YouTube disk cache (music lists + quota guard live here).
         com.newflex.app.data.YouTubeApi.init(this)
         setContent {
@@ -124,7 +146,6 @@ private fun MainNav(viewModel: NewFlexViewModel, startDestination: String) {
     val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
     val showTopBar = TOP_BAR_ROUTES.any { it == currentRoute }
     val todayCount by viewModel.todayCount.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
 
     // Interstitial before opening a detail (every 5th open, patch 32).
     // If no ad is ready yet, the action happens immediately. Videos
@@ -163,26 +184,27 @@ private fun MainNav(viewModel: NewFlexViewModel, startDestination: String) {
                     TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = NewFlexNavy),
                     title = {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { viewModel.search(it) },
-                        modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
-                            if (state.isFocused && currentRoute != "search") {
-                                navController.navigate("search") {
-                                    popUpTo("home") { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
-                        },
-                        placeholder = { Text(text = "Search movies and shows...", color = NewFlexMuted) },
-                        leadingIcon = { Icon(imageVector = Icons.Filled.Search, contentDescription = "Search", tint = NewFlexMuted) },
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = NewFlexWhite, unfocusedTextColor = NewFlexWhite, focusedBorderColor = NewFlexCyan, unfocusedBorderColor = NewFlexMuted, cursorColor = NewFlexCyan, focusedContainerColor = NewFlexNavy, unfocusedContainerColor = NewFlexNavy)
-                    )
-                },
+                        Text(
+                            text = "New Flex",
+                            color = NewFlexRed,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
                     actions = {
-                        
+                        IconButton(onClick = {
+                            navController.navigate("search") {
+                                popUpTo("home") { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        }) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search",
+                                tint = NewFlexWhite
+                            )
+                        }
                         // Bell: today's releases, with a count badge.
                         IconButton(onClick = { navController.navigate("notifications") }) {
                             if (todayCount > 0) {

@@ -68,7 +68,7 @@ jobs:
           if git diff --cached --quiet; then
             echo "No source changes to commit"
           else
-            git commit -m "Top typeable search bar for v1.5 [skip ci]"
+            git commit -m "Top typeable search bar for v1.6 [skip ci]"
             git push origin HEAD:main
           fi
 
@@ -96,34 +96,34 @@ jobs:
 
       - name: Rename and verify signed outputs
         run: |
-          cp app/build/outputs/apk/release/app-release.apk NewFlex-v1.5.apk
-          cp app/build/outputs/bundle/release/app-release.aab NewFlex-v1.5.aab
-          ls -lh NewFlex-v1.5.apk NewFlex-v1.5.aab
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs NewFlex-v1.5.apk
-          jarsigner -verify NewFlex-v1.5.aab
+          cp app/build/outputs/apk/release/app-release.apk NewFlex-v1.6.apk
+          cp app/build/outputs/bundle/release/app-release.aab NewFlex-v1.6.aab
+          ls -lh NewFlex-v1.6.apk NewFlex-v1.6.aab
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs NewFlex-v1.6.apk
+          jarsigner -verify NewFlex-v1.6.aab
 
       - name: Upload APK and AAB artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: newflex-v1.5-signed
+          name: newflex-v1.6-signed
           path: |
-            NewFlex-v1.5.apk
-            NewFlex-v1.5.aab
+            NewFlex-v1.6.apk
+            NewFlex-v1.6.aab
           if-no-files-found: error
 
-      - name: Publish GitHub Release v1.5
+      - name: Publish GitHub Release v1.6
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.5
-          name: New Flex v1.5
+          tag_name: v1.6
+          name: New Flex v1.6
           body: |
-            New Flex v1.5 (versionCode 5)
+            New Flex v1.6 (versionCode 6)
 
-            - Patch 34: no login system, app opens straight to Home as guest
+            - Patch 35: FCM push notifications (new_releases topic, newflex_releases channel)
             - Typeable search bar at the front of the top bar
             - Release alerts only for titles released that same day (latest release that day, no daily 20-item list)
             - Signed APK for direct download and signed AAB for Google Play
             - Privacy policy: https://fayyaz12rajput.github.io/privacy-policy.html
           files: |
-            NewFlex-v1.5.apk
-            NewFlex-v1.5.aab
+            NewFlex-v1.6.apk
+            NewFlex-v1.6.aab
