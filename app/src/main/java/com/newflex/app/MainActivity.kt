@@ -7,7 +7,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
@@ -99,11 +99,7 @@ private val TOP_BAR_ROUTES = BOTTOM_TABS.map { it.route } + "trailers"
 class MainActivity : ComponentActivity() {
     private val viewModel: NewFlexViewModel by viewModels()
 
-    // Android 13+ notification permission (patch 35): asked once on
-    // first launch; if denied, pushes simply stay off and the app
-    // works as before. Result needs no handling.
-    private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    // Android 13+ notification permission (patch 35) is requested in onCreate via ActivityCompat.requestPermissions; if denied, pushes stay off.
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -127,7 +123,7 @@ class MainActivity : ComponentActivity() {
                 this, Manifest.permission.POST_NOTIFICATIONS
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1001)
         }
         // YouTube disk cache (music lists + quota guard live here).
         com.newflex.app.data.YouTubeApi.init(this)
