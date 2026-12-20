@@ -13,6 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
@@ -28,6 +29,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -37,6 +40,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -146,6 +150,7 @@ private fun MainNav(viewModel: NewFlexViewModel, startDestination: String) {
     val showBottomBar = BOTTOM_TABS.any { it.route == currentRoute }
     val showTopBar = TOP_BAR_ROUTES.any { it == currentRoute }
     val todayCount by viewModel.todayCount.collectAsState()
+    val searchQuery by viewModel.searchQuery.collectAsState()
 
     // Interstitial before opening a detail (every 5th open, patch 32).
     // If no ad is ready yet, the action happens immediately. Videos
@@ -184,27 +189,26 @@ private fun MainNav(viewModel: NewFlexViewModel, startDestination: String) {
                     TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = NewFlexNavy),
                     title = {
-                        Text(
-                            text = "New Flex",
-                            color = NewFlexRed,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    actions = {
-                        IconButton(onClick = {
-                            navController.navigate("search") {
-                                popUpTo("home") { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { viewModel.search(it) },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { state ->
+                            if (state.isFocused && currentRoute != "search") {
+                                navController.navigate("search") {
+                                    popUpTo("home") { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search",
-                                tint = NewFlexWhite
-                            )
-                        }
+                        },
+                        placeholder = { Text(text = "Search movies and shows...", color = NewFlexMuted) },
+                        leadingIcon = { Icon(imageVector = Icons.Filled.Search, contentDescription = "Search", tint = NewFlexMuted) },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = NewFlexWhite, unfocusedTextColor = NewFlexWhite, focusedBorderColor = NewFlexCyan, unfocusedBorderColor = NewFlexMuted, cursorColor = NewFlexCyan, focusedContainerColor = NewFlexNavy, unfocusedContainerColor = NewFlexNavy)
+                    )
+                },
+                    actions = {
+                        
                         // Bell: today's releases, with a count badge.
                         IconButton(onClick = { navController.navigate("notifications") }) {
                             if (todayCount > 0) {
